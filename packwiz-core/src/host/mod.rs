@@ -14,8 +14,26 @@ pub use aether_core_plugin_api::v0::LogLevelDto as LogLevel;
 ///
 /// Instance files and contents are named by their paths from the folder of the instance.
 pub trait Host {
+    /// An error that is returned needs no message here: the launcher logs it.
+    ///
     /// A message that could not be logged is dropped: there is nowhere else to report it.
     fn log(&self, level: LogLevel, message: &str);
+
+    fn debug(&self, message: &str) {
+        self.log(LogLevel::Debug, message);
+    }
+
+    fn info(&self, message: &str) {
+        self.log(LogLevel::Info, message);
+    }
+
+    fn warn(&self, message: &str) {
+        self.log(LogLevel::Warn, message);
+    }
+
+    fn error(&self, message: &str) {
+        self.log(LogLevel::Error, message);
+    }
 
     /// The id the launcher knows this plugin by.
     fn plugin_id(&self) -> Result<String>;

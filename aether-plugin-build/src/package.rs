@@ -95,7 +95,7 @@ fn zip_files(bundle: &Bundle, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Delete what the release build of the plugin left. The other packages may share the folder.
+/// Only the plugin's own files: other packages may build into the same folder.
 pub fn clean(workspace: &Workspace) -> Result<()> {
     workspace.clean()?;
     remove_dir(&workspace.bundle_dir())?;

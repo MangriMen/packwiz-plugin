@@ -1,12 +1,8 @@
-//! `packwiz-installer`, the program that downloads the pack's files: its jars, the command that
-//! runs it and what its answer means.
+//! The command that runs `packwiz-installer`, and what its answer means.
 
 use aether_core_plugin_api::v0::{CommandDto, OutputDto};
 
-use crate::{
-    Result, ResultExt,
-    host::{Host, LogLevel},
-};
+use crate::{Result, ResultExt, host::Host};
 
 const JAVA_VERSION: u32 = 8;
 
@@ -33,13 +29,12 @@ const BOOTSTRAP: Jar = Jar {
     sha256: "a8fbb24dc604278e97f4688e82d3d91a318b98efc08d5dbfcbcbcab6443d116c",
 };
 
-/// Have the host fetch the jar into the plugin's `/cache` (a no-op when it is already there) and
-/// return its path. The body never passes through the plugin's memory.
+/// The host downloads the jar, so that it never passes through the plugin's memory.
 fn ensure_jar(host: &dyn Host, jar: &Jar) -> Result<String> {
-    host.log(
-        LogLevel::Debug,
-        &format!("Ensure redistributable {} ({})", jar.name, jar.url),
-    );
+    host.debug(&format!(
+        "Ensure redistributable {} ({})",
+        jar.name, jar.url
+    ));
 
     host.download_to_cache(jar.url, jar.sha256)
         .context(format!("Failed to download redistributable {}", jar.name))
@@ -55,11 +50,11 @@ pub fn command(host: &dyn Host, instance_id: &str, pack_path: &str) -> Result<Co
     let installer = ensure_jar(host, &INSTALLER)?;
     let bootstrap = ensure_jar(host, &BOOTSTRAP)?;
 
-    host.log(LogLevel::Debug, &format!("Looking for Java {JAVA_VERSION}"));
+    host.debug(&format!("Looking for Java {JAVA_VERSION}"));
     let java = host
         .get_java(JAVA_VERSION)
         .or_else(|_| host.install_java(JAVA_VERSION))?;
-    host.log(LogLevel::Debug, &format!("Java path: {java}"));
+    host.debug(&format!("Java path: {java}"));
 
     let instance_dir = host.instance_dir(instance_id)?;
 
@@ -77,9 +72,9 @@ pub fn command(host: &dyn Host, instance_id: &str, pack_path: &str) -> Result<Co
     })
 }
 
-/// The host answers a non-zero exit like any other: the installer failed when it did not exit
-/// with 0, and what it printed says why.
-pub fn succeeded(host: &dyn Host, output: &OutputDto) -> Result<()> {
+/// To the host a non-zero exit is an answer like any other, so a failed installer has to be told
+/// from it here.
+pub fn succeeded(output: &OutputDto) -> Result<()> {
     if output.success() {
         return Ok(());
     }
@@ -98,14 +93,12 @@ pub fn succeeded(host: &dyn Host, output: &OutputDto) -> Result<()> {
     let text = String::from_utf8_lossy(stream);
     let text = text.trim();
 
-    let message = match (text.is_empty(), truncated) {
+    Err(match (text.is_empty(), truncated) {
         (true, _) => format!("packwiz-installer {exit}"),
         (false, false) => format!("packwiz-installer {exit}: {text}"),
         (false, true) => format!("packwiz-installer {exit}: {text} (output cut short)"),
-    };
-
-    host.log(LogLevel::Error, &message);
-    Err(message.into())
+    }
+    .into())
 }
 
 #[cfg(test)]
@@ -146,13 +139,9 @@ mod tests {
 
     #[test]
     fn should_say_why_the_installer_failed() {
-        let message = |output: OutputDto| {
-            succeeded(&FakeHost::default(), &output)
-                .unwrap_err()
-                .to_string()
-        };
+        let message = |output: OutputDto| succeeded(&output).unwrap_err().to_string();
 
-        assert!(succeeded(&FakeHost::default(), &exit(0)).is_ok());
+        assert!(succeeded(&exit(0)).is_ok());
         assert_eq!(message(exit(1)), "packwiz-installer exited with code 1");
         assert_eq!(
             message(OutputDto {

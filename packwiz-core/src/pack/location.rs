@@ -36,6 +36,7 @@ impl PackLocation {
         };
 
         match self {
+            // The query belongs to this file, not to its folder, and may have a `/` in it.
             Self::Url(url) => Self::Url(in_folder_of(
                 url.split_once('?').map_or(url, |(url, _)| url),
             )),

@@ -27,6 +27,8 @@ pub struct FakeHost {
     pub contents: RefCell<BTreeMap<String, bool>>,
     pub created: RefCell<Vec<NewInstanceDto>>,
     pub commands: RefCell<Vec<CommandDto>>,
+    /// The messages logged as errors.
+    pub errors: RefCell<Vec<String>>,
     /// What a command does and answers.
     pub installer: Box<Installer>,
     pub plugin_dir: String,
@@ -45,6 +47,7 @@ impl Default for FakeHost {
             contents: RefCell::default(),
             created: RefCell::default(),
             commands: RefCell::default(),
+            errors: RefCell::default(),
             installer: Box::new(|_, _| Ok(exit(0))),
             plugin_dir: format!("/instances/{INSTANCE}/.metadata/plugins/{PLUGIN}"),
             has_java: true,
@@ -103,8 +106,18 @@ fn get(files: &Files, path: &str) -> Result<Vec<u8>> {
         .ok_or_else(|| format!("there is no {path}").into())
 }
 
+/// For a change of nothing the launcher would take its lock in vain.
+fn check_change(instance_id: &str, paths: &[String]) {
+    assert_eq!(instance_id, INSTANCE);
+    assert!(!paths.is_empty());
+}
+
 impl Host for FakeHost {
-    fn log(&self, _level: LogLevel, _message: &str) {}
+    fn log(&self, level: LogLevel, message: &str) {
+        if level == LogLevel::Error {
+            self.errors.borrow_mut().push(message.to_owned());
+        }
+    }
 
     fn plugin_id(&self) -> Result<String> {
         Ok(PLUGIN.to_owned())
@@ -160,9 +173,7 @@ impl Host for FakeHost {
     }
 
     fn enable_contents(&self, instance_id: &str, paths: Vec<String>) -> Result<()> {
-        assert_eq!(instance_id, INSTANCE);
-        // The launcher would take its lock for nothing.
-        assert!(!paths.is_empty());
+        check_change(instance_id, &paths);
         for (i, path) in paths.iter().enumerate() {
             if self.enable_at_most == Some(i) {
                 return Err(format!("{path} is in use").into());
@@ -173,9 +184,7 @@ impl Host for FakeHost {
     }
 
     fn disable_contents(&self, instance_id: &str, paths: Vec<String>) -> Result<()> {
-        assert_eq!(instance_id, INSTANCE);
-        // The launcher would take its lock for nothing.
-        assert!(!paths.is_empty());
+        check_change(instance_id, &paths);
         if self.disable_fails {
             return Err("a file is in use".into());
         }

@@ -8,7 +8,7 @@ use aether_core_plugin_api::v0::{
 use crate::{
     Result,
     host::{Host, LogLevel},
-    pack::{ModLoader, PackLocation, PackwizPack},
+    pack::{PackLocation, PackwizPack},
     settings::PackwizSettings,
     update::update_with,
 };
@@ -18,40 +18,36 @@ const CAPABILITY_ID: &str = "packwiz";
 
 pub fn import(host: &dyn Host, params: &PluginImportInstanceDto) -> Result<()> {
     if params.importer_id != CAPABILITY_ID {
-        let message = format!("Unsupported importer: {}", params.importer_id);
-        host.log(LogLevel::Error, &message);
-        return Err(message.into());
+        return Err(format!("Unsupported importer: {}", params.importer_id).into());
     }
 
     let location = PackLocation::from(&params.source);
     let pack = PackwizPack::from_toml(&location.read(host)?)?;
-    host.log(LogLevel::Debug, &format!("Pack loaded: {}", pack.name));
+    host.debug(&format!("Pack loaded: {}", pack.name));
     host.log(LogLevel::Trace, &format!("Pack: {pack:?}"));
 
     let instance_id = create_instance(host, &pack)?;
-    host.log(LogLevel::Debug, &format!("Instance created: {instance_id}"));
+    host.debug(&format!("Instance created: {instance_id}"));
 
-    // What `packwiz-installer` is given on every update: the URL as it is, or the plugin-side
-    // path, which the host turns back into the host path (`/mnt/d/…` → `D:\…`) when it runs it.
     let settings = PackwizSettings {
         pack_path: location.as_str().to_owned(),
         update_on_launch: true,
     };
     settings.save(host, &instance_id)?;
-    host.log(
-        LogLevel::Debug,
-        &format!("Pack settings saved: {settings:?}"),
-    );
+    host.debug(&format!("Pack settings saved: {settings:?}"));
 
     update_with(host, &instance_id, &settings)?;
-    host.log(LogLevel::Debug, "Import completed successfully");
+    host.debug("Import completed successfully");
 
     Ok(())
 }
 
 fn create_instance(host: &dyn Host, pack: &PackwizPack) -> Result<String> {
-    let (mod_loader, mod_loader_version) = match pack.versions.mod_loader()? {
-        Some((loader, version)) => (mod_loader_dto(loader), Some(version.to_owned())),
+    let (mod_loader, loader_version) = match pack.versions.mod_loader()? {
+        Some((loader, version)) => (
+            loader,
+            Some(LoaderVersionPreferenceDto::Exact(version.to_owned())),
+        ),
         None => (ModLoaderDto::Vanilla, None),
     };
 
@@ -59,7 +55,7 @@ fn create_instance(host: &dyn Host, pack: &PackwizPack) -> Result<String> {
         name: pack.name.clone(),
         game_version: pack.versions.minecraft.clone(),
         mod_loader,
-        loader_version: mod_loader_version.map(LoaderVersionPreferenceDto::Exact),
+        loader_version,
         icon_path: None,
         skip_install_instance: None,
         pack_info: Some(PackInfoDto {
@@ -72,22 +68,9 @@ fn create_instance(host: &dyn Host, pack: &PackwizPack) -> Result<String> {
             version_id: pack.version.clone().unwrap_or_default(),
         }),
     };
-    host.log(
-        LogLevel::Debug,
-        &format!("Creating instance: {new_instance:?}"),
-    );
+    host.debug(&format!("Creating instance: {new_instance:?}"));
 
     host.create_instance(new_instance)
-        .inspect_err(|e| host.log(LogLevel::Error, &e.to_string()))
-}
-
-fn mod_loader_dto(loader: ModLoader) -> ModLoaderDto {
-    match loader {
-        ModLoader::Fabric => ModLoaderDto::Fabric,
-        ModLoader::NeoForge => ModLoaderDto::NeoForge,
-        ModLoader::Forge => ModLoaderDto::Forge,
-        ModLoader::Quilt => ModLoaderDto::Quilt,
-    }
 }
 
 #[cfg(test)]

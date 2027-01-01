@@ -65,7 +65,6 @@ struct Options {
     id: Option<String>,
 }
 
-/// Do what the command line asks for.
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
     let workspace = Workspace::read()?;

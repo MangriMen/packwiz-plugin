@@ -1,10 +1,12 @@
+//! `pack.toml`: only what the plugin needs of it, the rest is for `packwiz-installer`.
+
 use std::collections::BTreeMap;
 
+use aether_core_plugin_api::v0::ModLoaderDto;
 use serde::Deserialize;
 
 use crate::{Result, parse};
 
-/// What the plugin needs of a `pack.toml`.
 #[derive(Debug, Deserialize)]
 pub struct PackwizPack {
     pub name: String,
@@ -34,20 +36,11 @@ pub struct PackVersions {
     components: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModLoader {
-    Fabric,
-    NeoForge,
-    Forge,
-    Quilt,
-}
-
-/// The loaders an instance can have, in the order they are looked for.
-const MOD_LOADERS: [(&str, ModLoader); 4] = [
-    ("fabric", ModLoader::Fabric),
-    ("neoforge", ModLoader::NeoForge),
-    ("forge", ModLoader::Forge),
-    ("quilt", ModLoader::Quilt),
+const MOD_LOADERS: [(&str, ModLoaderDto); 4] = [
+    ("fabric", ModLoaderDto::Fabric),
+    ("neoforge", ModLoaderDto::NeoForge),
+    ("forge", ModLoaderDto::Forge),
+    ("quilt", ModLoaderDto::Quilt),
 ];
 
 impl PackwizPack {
@@ -61,7 +54,7 @@ impl PackVersions {
     ///
     /// A pack of a loader not known here is an error: created without it, the instance would
     /// start with none of its mods.
-    pub fn mod_loader(&self) -> Result<Option<(ModLoader, &str)>> {
+    pub fn mod_loader(&self) -> Result<Option<(ModLoaderDto, &str)>> {
         for (name, loader) in MOD_LOADERS {
             if let Some(version) = self.components.get(name) {
                 return Ok(Some((loader, version)));
@@ -149,10 +142,10 @@ minecraft = "1.20.4"
     #[test]
     fn should_find_the_mod_loader() {
         for (name, loader) in [
-            ("fabric", ModLoader::Fabric),
-            ("neoforge", ModLoader::NeoForge),
-            ("forge", ModLoader::Forge),
-            ("quilt", ModLoader::Quilt),
+            ("fabric", ModLoaderDto::Fabric),
+            ("neoforge", ModLoaderDto::NeoForge),
+            ("forge", ModLoaderDto::Forge),
+            ("quilt", ModLoaderDto::Quilt),
         ] {
             let pack = pack(&format!("{name} = \"1.0\""));
 
@@ -182,7 +175,7 @@ minecraft = "1.20.4"
 
         assert_eq!(
             pack.versions.mod_loader().unwrap(),
-            Some((ModLoader::Forge, "1.0"))
+            Some((ModLoaderDto::Forge, "1.0"))
         );
     }
 }

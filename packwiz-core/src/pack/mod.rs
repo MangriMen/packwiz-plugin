@@ -4,4 +4,4 @@ mod location;
 mod manifest;
 
 pub use location::PackLocation;
-pub use manifest::{ModLoader, PackwizPack};
+pub use manifest::PackwizPack;

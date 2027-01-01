@@ -7,19 +7,19 @@ use aether_core_plugin_pdk::{
     api::v0::{PluginImportInstanceDto, PluginInternalEventDto, UpdateInstanceParamsDto},
 };
 use extism_pdk::{FnResult, plugin_fn};
-use packwiz_core::{Host, LogLevel};
+use packwiz_core::Host;
 
 use launcher::{Launcher, failure};
 
 #[plugin_fn]
 pub fn on_load() -> FnResult<()> {
-    Launcher.log(LogLevel::Debug, "Load packwiz plugin");
+    Launcher.debug("Load packwiz plugin");
     Ok(())
 }
 
 #[plugin_fn]
 pub fn on_unload() -> FnResult<()> {
-    Launcher.log(LogLevel::Debug, "Unload packwiz plugin");
+    Launcher.debug("Unload packwiz plugin");
     Ok(())
 }
 
