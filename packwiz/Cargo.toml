@@ -9,8 +9,9 @@ license = "MIT"
 [package.metadata]
 name = "Packwiz"
 # Written to `api.version` in the manifest: a SemVer requirement the launcher checks against the
-# plugin API version it implements (`0.5.0` accepts any 0.5.x launcher).
-api_version = "0.5.0"
+# plugin API version it implements. 0.6 stops mounting the instances; the plugin reads its files
+# there through the host, so it runs on both.
+api_version = ">=0.5.0, <0.7.0"
 allowed_hosts = ["github.com", "release-assets.githubusercontent.com"]
 # Written to `api.hostFunctions` in the manifest: the core links exactly these into the plugin
 # (aether T-1.4). Required; `cargo xtask package` fails if the built wasm imports one missing
@@ -28,6 +29,7 @@ host_functions = [
     "list_content",
     "enable_contents",
     "disable_contents",
+    "read_instance_file",
     "write_instance_file",
 ]
 

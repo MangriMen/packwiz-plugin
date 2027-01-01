@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use aether_core_plugin_pdk::api::v0::{CommandDto, OutputDto};
 
 use crate::{
@@ -7,44 +5,29 @@ use crate::{
     features::{
         host::{self, LogLevel, log},
         instance::infra::CommandDtoExt,
-        instance::{
-            PackwizSettings, disable_contents, enable_contents, instance_plugin_get_dir,
-            list_content,
-        },
-        packwiz,
+        instance::{PackwizSettings, disable_contents, enable_contents, list_content},
+        packwiz::{self, Redistributables},
     },
 };
 
 pub fn update(instance_id: String) -> crate::Result<()> {
-    let redistributables = packwiz::preload_resources(&instance_id)?;
+    let redistributables = packwiz::ensure_download_all_redistributable()?;
+    let settings = crate::api::settings::get_from_instance(&instance_id)?;
 
-    let instance_plugin_folder = instance_plugin_get_dir(&instance_id)
-        .inspect_err(|e| log(LogLevel::Error, format!("{e}")))
-        .context("Failed to get instance directory")?;
-
-    let packwiz_path = Path::new(&instance_plugin_folder).join("packwiz.toml");
-    let instance_packwiz_settings = crate::api::settings::get_from_path(&packwiz_path)?;
-
-    update_pack_base(
-        &instance_id,
-        &instance_packwiz_settings,
-        &redistributables.bootstrap,
-    )?;
-
-    Ok(())
+    update_pack_base(&instance_id, &settings, &redistributables)
 }
 
 pub fn update_pack_base(
     instance_id: &str,
     settings: &PackwizSettings,
-    bootstrap: &Path,
+    redistributables: &Redistributables,
 ) -> crate::Result<()> {
     log(
         LogLevel::Info,
         format!("Updating pack in instance {instance_id}"),
     );
 
-    let command = packwiz::get_command_to_update_pack(instance_id, settings, bootstrap)
+    let command = packwiz::get_command_to_update_pack(instance_id, settings, redistributables)
         .map(|command| CommandDto::from_command(&command))?;
 
     let disabled_contents_paths = get_disabled_contents_paths(instance_id)?;

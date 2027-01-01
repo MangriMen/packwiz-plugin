@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use aether_core_plugin_pdk::{
     self as pdk,
     api::v0::{
-        ChangeContentsParamsDto, ContentFileDto, NewInstanceDto, WriteInstanceFileParamsDto,
+        ChangeContentsParamsDto, ContentFileDto, NewInstanceDto, ReadInstanceFileParamsDto,
+        WriteInstanceFileParamsDto,
     },
 };
 
@@ -42,7 +43,12 @@ pub fn disable_contents(instance_id: &str, paths: Vec<String>) -> crate::Result<
     })
 }
 
-/// Write a file into an instance directory through the host (T-1.3).
+/// Read a file of an instance through the host. Same path rules as [`write_instance_file`].
+pub fn read_instance_file(params: ReadInstanceFileParamsDto) -> crate::Result<Vec<u8>> {
+    pdk::host::read_instance_file(params)
+}
+
+/// Write a file into an instance directory through the host.
 ///
 /// `params.relative_path` is relative to the instance root and `/`-separated; the plugin never
 /// touches the instance directory through `std::fs` itself.

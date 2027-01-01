@@ -1,26 +1,29 @@
-use std::path::Path;
+use aether_core_plugin_pdk::api::v0::{ReadInstanceFileParamsDto, WriteInstanceFileParamsDto};
 
-use aether_core_plugin_pdk::api::v0::WriteInstanceFileParamsDto;
-
-use crate::features::instance::{self, PackwizSettings};
+use crate::{
+    ResultExt,
+    features::instance::{self, PackwizSettings},
+};
 
 /// Name of this plugin's settings file inside its per-instance directory.
 pub const PACKWIZ_SETTINGS_FILE_NAME: &str = "packwiz.toml";
 
+/// Read the settings through `read_instance_file`: the host does not promise the plugin a
+/// mounted instance directory.
 pub fn get_from_instance(instance_id: &str) -> crate::Result<PackwizSettings> {
-    let instance_dir = instance::instance_plugin_get_dir(instance_id)?;
-    PackwizSettings::load_from_path(&Path::new(&instance_dir).join(PACKWIZ_SETTINGS_FILE_NAME))
+    let relative_path =
+        instance::instance_plugin_relative_path(instance_id, PACKWIZ_SETTINGS_FILE_NAME)?;
+
+    let bytes = instance::read_instance_file(ReadInstanceFileParamsDto {
+        instance_id: instance_id.to_owned(),
+        relative_path,
+    })
+    .context(format!("Failed to read {PACKWIZ_SETTINGS_FILE_NAME}"))?;
+
+    PackwizSettings::from_toml(&bytes)
 }
 
-pub fn get_from_path(path: &Path) -> crate::Result<PackwizSettings> {
-    PackwizSettings::load_from_path(path)
-}
-
-/// Save the settings through `write_instance_file` (T-1.5.A.1).
-///
-/// Reading still goes through the mounted instance directory, which stays readable under the
-/// `ro:` mount of T-1.5.B; only writing has to go to the host, which also creates the parent
-/// directories on the way.
+/// Save the settings through `write_instance_file`, which also creates the parent directories.
 pub fn save_to_instance(instance_id: &str, settings: &PackwizSettings) -> crate::Result<()> {
     let relative_path =
         instance::instance_plugin_relative_path(instance_id, PACKWIZ_SETTINGS_FILE_NAME)?;
