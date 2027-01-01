@@ -75,7 +75,7 @@ impl From<&ImportSourceDto> for PackLocation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake_host::FakeHost;
+    use crate::host::fake::FakeHost;
 
     #[test]
     fn should_find_the_file_beside_the_pack() {

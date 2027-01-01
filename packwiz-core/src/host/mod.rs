@@ -1,5 +1,8 @@
 //! The port to the launcher.
 
+#[cfg(test)]
+pub mod fake;
+
 use aether_core_plugin_api::v0::{CommandDto, NewInstanceDto, OutputDto};
 
 use crate::Result;

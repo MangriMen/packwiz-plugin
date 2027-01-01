@@ -63,7 +63,7 @@ fn relative_path(host: &dyn Host, instance_id: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake_host::{FakeHost, INSTANCE, SETTINGS};
+    use crate::host::fake::{FakeHost, INSTANCE, SETTINGS};
 
     #[test]
     fn should_read_back_what_it_wrote() {

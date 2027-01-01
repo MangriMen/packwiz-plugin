@@ -8,8 +8,7 @@ use aether_core_plugin_api::v0::{
 use crate::{
     Result,
     host::{Host, LogLevel},
-    location::PackLocation,
-    pack::{ModLoader, PackwizPack},
+    pack::{ModLoader, PackLocation, PackwizPack},
     settings::PackwizSettings,
     update::update_with,
 };
@@ -96,7 +95,7 @@ mod tests {
     use aether_core_plugin_api::v0::ImportSourceDto;
 
     use super::*;
-    use crate::fake_host::{FakeHost, INSTANCE, PLUGIN, exit};
+    use crate::host::fake::{FakeHost, INSTANCE, PLUGIN, exit};
 
     const URL: &str = "https://a.b/pack.toml";
     const FILE: &str = "/mnt/d/Мои паки/pack.toml";

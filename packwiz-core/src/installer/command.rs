@@ -111,7 +111,7 @@ pub fn succeeded(host: &dyn Host, output: &OutputDto) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake_host::{FakeHost, INSTANCE, exit};
+    use crate::host::fake::{FakeHost, INSTANCE, exit};
 
     #[test]
     fn should_run_the_cached_jars_in_the_instance() {

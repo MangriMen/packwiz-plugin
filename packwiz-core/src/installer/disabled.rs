@@ -9,9 +9,10 @@ use std::collections::HashSet;
 use crate::{
     Result, ResultExt,
     host::{Content, Host, LogLevel},
-    installed::{InstalledFiles, download_location},
-    location::PackLocation,
+    pack::PackLocation,
 };
+
+use super::record::{InstalledFiles, download_location};
 
 pub struct DisabledContents<'a> {
     host: &'a dyn Host,

@@ -123,7 +123,7 @@ pub fn download_location(entry: &str, metafile: &[u8]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake_host::{FakeHost, INSTANCE};
+    use crate::host::fake::{FakeHost, INSTANCE};
 
     // As packwiz-installer v0.5.14 writes it.
     const INSTALLED: &str = r#"{

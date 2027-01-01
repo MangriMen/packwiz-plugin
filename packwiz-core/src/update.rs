@@ -2,9 +2,8 @@
 
 use crate::{
     Result,
-    disabled::DisabledContents,
     host::{Host, LogLevel},
-    installer,
+    installer::{self, DisabledContents},
     settings::PackwizSettings,
 };
 
@@ -57,7 +56,7 @@ pub fn update_with(host: &dyn Host, instance_id: &str, settings: &PackwizSetting
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake_host::{FakeHost, INSTANCE, SETTINGS, exit};
+    use crate::host::fake::{FakeHost, INSTANCE, SETTINGS, exit};
 
     const LIB: &str = "mods/lib-1.jar";
     const NEW_LIB: &str = "mods/lib-2.jar";
