@@ -1,11 +1,12 @@
 use aether_core_plugin_pdk::api::v0::{CommandDto, OutputDto};
+use packwiz_format::PackwizSettings;
 
 use crate::{
     ResultExt,
     features::{
         host::{self, LogLevel, log},
         instance::infra::CommandDtoExt,
-        instance::{PackwizSettings, disable_contents, enable_contents, list_content},
+        instance::{disable_contents, enable_contents, list_content},
         packwiz::{self, Redistributables},
     },
 };
