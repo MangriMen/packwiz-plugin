@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["packwiz", "xtask"]
+members = ["packwiz", "packwiz-format", "xtask"]
 
 [profile.release]
 opt-level = "z"

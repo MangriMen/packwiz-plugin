@@ -32,5 +32,9 @@ cargo xtask build     # only the wasm
 cargo xtask clean
 ```
 
+The tests run with `cargo test --workspace --exclude packwiz`: the plugin itself links only for
+wasm. What can be tested without the launcher, the reading of `pack.toml` and of the plugin's
+settings, is in `packwiz-format`.
+
 The package is `target/wasm32-wasip1/release/package/packwiz.zip` (the wasm, `manifest.json`
 and `capabilities.json`; the unzipped files are in `target/wasm32-wasip1/release/bundle/`).

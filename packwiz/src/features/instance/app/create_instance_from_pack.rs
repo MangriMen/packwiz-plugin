@@ -1,18 +1,23 @@
 use aether_core_plugin_pdk::{
     self as pdk,
-    api::v0::{LoaderVersionPreferenceDto, NewInstanceDto, PackInfoDto, ProviderIdDto},
+    api::v0::{
+        LoaderVersionPreferenceDto, ModLoaderDto, NewInstanceDto, PackInfoDto, ProviderIdDto,
+    },
 };
+use packwiz_format::{ModLoader, PackwizPack, PackwizSettings};
 
 use crate::features::{
     host::{LogLevel, log},
-    instance::{PackwizSettings, extract_mod_loader, instance_create},
-    packwiz::PackwizPack,
+    instance::instance_create,
 };
 
 pub fn create_instance_from_pack(pack: &PackwizPack, pack_path: &str) -> crate::Result<String> {
     let plugin_id = pdk::plugin_id()?;
 
-    let (mod_loader, mod_loader_version) = extract_mod_loader(&pack.versions)?;
+    let (mod_loader, mod_loader_version) = match pack.versions.mod_loader()? {
+        Some((loader, version)) => (mod_loader_dto(loader), Some(version.to_owned())),
+        None => (ModLoaderDto::Vanilla, None),
+    };
 
     log(
         LogLevel::Debug,
@@ -35,7 +40,8 @@ pub fn create_instance_from_pack(pack: &PackwizPack, pack_path: &str) -> crate::
                 capability_id: "packwiz".to_owned(),
             },
             modpack_id: "packwiz".to_owned(),
-            version_id: pack.version.clone(),
+            // Only a label to the launcher: empty for a pack that names no version.
+            version_id: pack.version.clone().unwrap_or_default(),
         }),
     };
 
@@ -56,4 +62,13 @@ pub fn create_instance_from_pack(pack: &PackwizPack, pack_path: &str) -> crate::
     );
 
     Ok(instance_id)
+}
+
+fn mod_loader_dto(loader: ModLoader) -> ModLoaderDto {
+    match loader {
+        ModLoader::Fabric => ModLoaderDto::Fabric,
+        ModLoader::NeoForge => ModLoaderDto::NeoForge,
+        ModLoader::Forge => ModLoaderDto::Forge,
+        ModLoader::Quilt => ModLoaderDto::Quilt,
+    }
 }

@@ -1,9 +1,10 @@
 use std::{path::Path, process::Command};
 
+use packwiz_format::PackwizSettings;
+
 use crate::features::{
     host::{LogLevel, log},
-    instance::{self, PackwizSettings},
-    java,
+    instance, java,
 };
 
 use super::Redistributables;
