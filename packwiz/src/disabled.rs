@@ -59,32 +59,18 @@ impl<'a> DisabledContents<'a> {
         let present: Option<HashSet<String>> = list_contents(self.instance_id)
             .ok()
             .map(|contents| contents.into_iter().map(|c| c.content_path).collect());
+        let is_present = |path: &str| present.as_ref().map(|present| present.contains(path));
 
-        let mut paths = Vec::new();
-        for path in self.paths {
-            if let Some(entry) = self.installed.entry_at(&path) {
-                let location = match (installed.location_of(entry), &present) {
-                    (Some(location), _) if location != path => Some(location.to_owned()),
-                    // The installer writes its record at the very end. When it did not get there,
-                    // the record has the old name and the file may have the new one.
-                    (Some(_), Some(present)) if entry != path && !present.contains(&path) => {
+        let paths = self
+            .paths
+            .iter()
+            .flat_map(|path| {
+                self.installed
+                    .paths_after_update(path, &installed, is_present, |entry| {
                         location_in_pack(pack_path, entry)
-                            .filter(|location| present.contains(location))
-                    }
-                    _ => None,
-                };
-                paths.extend(location);
-
-                // The pack gave the old name to another file, which was not disabled.
-                if installed.entry_at(&path).is_some_and(|now| now != entry) {
-                    continue;
-                }
-            }
-
-            // The old name too, in case its file is still there: the host passes over a path
-            // without one.
-            paths.push(path);
-        }
+                    })
+            })
+            .collect();
 
         disable_contents(self.instance_id, paths)
     }

@@ -25,17 +25,65 @@ impl InstalledFiles {
         serde_json::from_slice(bytes).map_err(|e| format!("Failed to parse packwiz.json: {e}"))
     }
 
-    /// The entry whose file is at `location`.
-    pub fn entry_at(&self, location: &str) -> Option<&str> {
+    /// The entry whose file is at `path`.
+    fn entry_at(&self, path: &str) -> Option<&str> {
         self.files
             .iter()
-            .find(|(_, file)| file.location.as_deref() == Some(location))
+            .find(|(_, file)| file.location.as_deref() == Some(path))
             .map(|(entry, _)| entry.as_str())
     }
 
     /// Where the file of `entry` is.
-    pub fn location_of(&self, entry: &str) -> Option<&str> {
+    fn location_of(&self, entry: &str) -> Option<&str> {
         self.files.get(entry)?.location.as_deref()
+    }
+
+    /// Where the file that was at `path` before an update may be after it. `self` is the record
+    /// from before the update and `now` the one from after it.
+    ///
+    /// The old path is among them even when the file got a new one, in case the installer left
+    /// the old file where it was. So some of the paths may have no file.
+    ///
+    /// `is_present` tells whether the instance has a file, `None` when that is not known.
+    /// `location_in_pack` tells where the pack, as it is now, puts the file of an entry.
+    pub fn paths_after_update(
+        &self,
+        path: &str,
+        now: &Self,
+        is_present: impl Fn(&str) -> Option<bool>,
+        location_in_pack: impl FnOnce(&str) -> Option<String>,
+    ) -> Vec<String> {
+        let old = || path.to_owned();
+
+        // Not a file of the pack.
+        let Some(entry) = self.entry_at(path) else {
+            return vec![old()];
+        };
+        // No longer in the pack under this entry, but maybe under another one.
+        let Some(location) = now.location_of(entry) else {
+            return vec![old()];
+        };
+
+        if location != path {
+            // Another file may have got the old name.
+            return if now.entry_at(path).is_some() {
+                vec![location.to_owned()]
+            } else {
+                vec![location.to_owned(), old()]
+            };
+        }
+
+        // The installer writes its record at the very end. When it did not get there, the record
+        // has the old name and the file may have the new one.
+        if entry != path
+            && is_present(path) == Some(false)
+            && let Some(location) =
+                location_in_pack(entry).filter(|location| is_present(location) == Some(true))
+        {
+            return vec![location];
+        }
+
+        vec![old()]
     }
 }
 
@@ -75,31 +123,101 @@ mod tests {
         "cachedSide": "client"
     }"#;
 
+    fn record(files: &[(&str, &str)]) -> InstalledFiles {
+        InstalledFiles {
+            files: files
+                .iter()
+                .map(|&(entry, location)| {
+                    let location = Some(location.to_owned());
+                    (entry.to_owned(), InstalledFile { location })
+                })
+                .collect(),
+        }
+    }
+
+    /// For the cases that have no business with the pack.
+    fn never(entry: &str) -> Option<String> {
+        panic!("{entry} is looked up in the pack")
+    }
+
+    const LIB: &str = "mods/lib.pw.toml";
+    const OLD: &str = "mods/lib-1.jar";
+    const NEW: &str = "mods/lib-2.jar";
+
     #[test]
-    fn should_find_the_entry_of_a_file_and_the_file_of_an_entry() {
+    fn should_read_the_record_of_the_installer() {
         let installed = InstalledFiles::from_json(INSTALLED.as_bytes()).unwrap();
 
-        assert_eq!(
-            installed.entry_at("mods/lib-1.jar"),
-            Some("mods/lib.pw.toml")
-        );
+        assert_eq!(installed.entry_at(OLD), Some(LIB));
+        assert_eq!(installed.location_of(LIB), Some(OLD));
         assert_eq!(installed.entry_at("config/a.txt"), Some("config/a.txt"));
-        assert_eq!(installed.entry_at("mods/of-the-user.jar"), None);
-
-        assert_eq!(
-            installed.location_of("mods/lib.pw.toml"),
-            Some("mods/lib-1.jar")
-        );
         assert_eq!(installed.location_of("mods/server.pw.toml"), None);
-        assert_eq!(installed.location_of("mods/gone.pw.toml"), None);
+
+        let empty = InstalledFiles::from_json(b"{}").unwrap();
+        assert_eq!(empty.entry_at(OLD), None);
+        assert!(InstalledFiles::from_json(b"").is_err());
     }
 
     #[test]
-    fn should_read_a_record_without_files_and_refuse_a_broken_one() {
-        let empty = InstalledFiles::from_json(b"{}").unwrap();
-        assert_eq!(empty.entry_at("mods/lib-1.jar"), None);
+    fn should_follow_a_file_to_its_new_name() {
+        let before = record(&[(LIB, OLD)]);
 
-        assert!(InstalledFiles::from_json(b"").is_err());
+        // The old name stays on the list: the installer may have left the file there.
+        assert_eq!(
+            before.paths_after_update(OLD, &record(&[(LIB, NEW)]), |_| None, never),
+            [NEW, OLD]
+        );
+        // Unless it belongs to another file now.
+        let taken = record(&[(LIB, NEW), ("mods/other.pw.toml", OLD)]);
+        assert_eq!(
+            before.paths_after_update(OLD, &taken, |_| Some(true), never),
+            [NEW]
+        );
+    }
+
+    #[test]
+    fn should_keep_the_path_of_a_file_that_was_not_renamed() {
+        let before = record(&[(LIB, OLD)]);
+        let same = |now: InstalledFiles, present| {
+            before.paths_after_update(OLD, &now, |_| present, never) == [OLD]
+        };
+
+        assert!(same(record(&[(LIB, OLD)]), Some(true)));
+        assert!(same(record(&[(LIB, OLD)]), None));
+        // Dropped from the pack, or the record could not be read.
+        assert!(same(record(&[]), Some(false)));
+        // The same file under another entry.
+        assert!(same(record(&[("mods/lib-new.pw.toml", OLD)]), Some(true)));
+        assert!(same(record(&[(OLD, OLD)]), Some(true)));
+
+        let users = record(&[]).paths_after_update(OLD, &before, |_| Some(true), never);
+        assert_eq!(users, [OLD]);
+        let shipped = record(&[(OLD, OLD)]);
+        assert_eq!(
+            shipped.paths_after_update(OLD, &shipped, |_| Some(false), never),
+            [OLD]
+        );
+    }
+
+    #[test]
+    fn should_ask_the_pack_when_the_installer_did_not_finish() {
+        let record = record(&[(LIB, OLD)]);
+        let after = |present: &[&str], in_pack: Option<&str>| {
+            record.paths_after_update(
+                OLD,
+                &record,
+                |path| Some(present.contains(&path)),
+                |entry| {
+                    assert_eq!(entry, LIB);
+                    in_pack.map(str::to_owned)
+                },
+            )
+        };
+
+        assert_eq!(after(&[NEW], Some(NEW)), [NEW]);
+        // Not downloaded yet, or the pack could not be read.
+        assert_eq!(after(&[], Some(NEW)), [OLD]);
+        assert_eq!(after(&[NEW], None), [OLD]);
     }
 
     #[test]
