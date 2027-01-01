@@ -36,6 +36,7 @@ impl PackLocation {
         };
 
         match self {
+            // The query belongs to this file, not to its folder, and may have a `/` in it.
             Self::Url(url) => Self::Url(in_folder_of(
                 url.split_once('?').map_or(url, |(url, _)| url),
             )),
@@ -75,7 +76,7 @@ impl From<&ImportSourceDto> for PackLocation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake_host::FakeHost;
+    use crate::host::fake::FakeHost;
 
     #[test]
     fn should_find_the_file_beside_the_pack() {

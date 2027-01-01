@@ -88,7 +88,6 @@ impl Workspace {
         })
     }
 
-    /// The folder of the plugin's `Cargo.toml`.
     pub fn plugin_dir(&self) -> &Path {
         self.plugin
             .manifest_path
@@ -96,7 +95,6 @@ impl Workspace {
             .expect("a manifest is in a folder")
     }
 
-    /// Where the release build of the plugin goes.
     fn release_dir(&self) -> PathBuf {
         self.target_dir.join(TARGET).join("release")
     }
@@ -119,12 +117,10 @@ impl Workspace {
         Ok(wasm)
     }
 
-    /// Delete what the build left.
     pub fn clean(&self) -> Result<()> {
         self.cargo("clean")
     }
 
-    /// Run `cargo <command>` on the release build of the plugin.
     fn cargo(&self, command: &str) -> Result<()> {
         let status = Command::new("cargo")
             .args([command, "--release", "--package", &self.plugin.name])

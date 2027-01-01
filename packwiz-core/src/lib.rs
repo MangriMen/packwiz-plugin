@@ -2,20 +2,14 @@
 //! plugin crate links only for wasm, inside the launcher; everything here runs under
 //! `cargo test`.
 
-mod disabled;
 mod error;
 mod host;
 mod import;
-mod installed;
 mod installer;
-mod location;
 mod pack;
 mod parse;
 mod settings;
 mod update;
-
-#[cfg(test)]
-mod fake_host;
 
 use error::ResultExt;
 

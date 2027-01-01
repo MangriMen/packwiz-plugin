@@ -9,7 +9,8 @@ const FILE_NAME: &str = "packwiz.toml";
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct PackwizSettings {
-    /// What `packwiz-installer` is given: a URL, or the plugin-side path of a file.
+    /// What `packwiz-installer` is given on every update: a URL, or the plugin-side path of a
+    /// file, which the host turns into its own (`/mnt/d/…` → `D:\…`) when it runs the command.
     pub pack_path: String,
     pub update_on_launch: bool,
 }
@@ -35,14 +36,9 @@ impl PackwizSettings {
     }
 }
 
-/// Path of the settings **relative to the instance root**, the form the host takes.
-///
-/// The plugin only knows its own directory as a plugin-space path
-/// (`/instances/<id>/.metadata/plugins/<plugin_id>`), which the host functions for instance
-/// files do not accept. Both that path and the instance root come from the same host and the
-/// same space, so the relative form is the second with the first stripped off. Computed rather
-/// than hardcoded: neither this plugin's id nor the core's layout of `.metadata` belongs in the
-/// plugin.
+/// The host takes the paths of instance files from the folder of the instance, but names the
+/// plugin's own folder only by its full plugin-side path. The path is computed, as the id of the
+/// plugin and the layout of `.metadata` are the launcher's to change.
 fn relative_path(host: &dyn Host, instance_id: &str) -> Result<String> {
     let instance_dir = host.instance_dir(instance_id)?;
     let plugin_dir = host.instance_plugin_dir(instance_id)?;
@@ -63,7 +59,7 @@ fn relative_path(host: &dyn Host, instance_id: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake_host::{FakeHost, INSTANCE, SETTINGS};
+    use crate::host::fake::{FakeHost, INSTANCE, SETTINGS};
 
     #[test]
     fn should_read_back_what_it_wrote() {

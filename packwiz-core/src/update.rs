@@ -2,9 +2,8 @@
 
 use crate::{
     Result,
-    disabled::DisabledContents,
-    host::{Host, LogLevel},
-    installer,
+    host::Host,
+    installer::{self, DisabledContents},
     settings::PackwizSettings,
 };
 
@@ -16,7 +15,6 @@ pub fn update(host: &dyn Host, instance_id: &str) -> Result<()> {
     )
 }
 
-/// The update before a launch, for the instances whose settings ask for it.
 pub fn update_before_launch(host: &dyn Host, instance_id: &str) -> Result<()> {
     let settings = PackwizSettings::load(host, instance_id)?;
 
@@ -28,28 +26,26 @@ pub fn update_before_launch(host: &dyn Host, instance_id: &str) -> Result<()> {
 }
 
 pub fn update_with(host: &dyn Host, instance_id: &str, settings: &PackwizSettings) -> Result<()> {
-    host.log(
-        LogLevel::Info,
-        &format!("Updating pack in instance {instance_id}"),
-    );
+    host.info(&format!("Updating pack in instance {instance_id}"));
 
     let command = installer::command(host, instance_id, &settings.pack_path)?;
 
     let disabled = DisabledContents::enable(host, instance_id)?;
     let updated = host
         .run_command(command)
-        .and_then(|output| installer::succeeded(host, &output));
-    // Whatever the installer did, and before its result is looked at.
+        .and_then(|output| installer::succeeded(&output));
+    // Also after a failed update: what the user disabled must not come back on because of it.
     let restored = disabled.map_or(Ok(()), |contents| contents.disable(&settings.pack_path));
 
-    // The installer's failure goes first: the other one may only follow from it.
-    updated?;
-    restored?;
+    // The installer's failure is the one to report: the other one may only follow from it.
+    if let (Err(_), Err(e)) = (&updated, &restored) {
+        host.error(&e.to_string());
+    }
+    updated.and(restored)?;
 
-    host.log(
-        LogLevel::Info,
-        &format!("Pack in instance {instance_id} updated successfully!"),
-    );
+    host.info(&format!(
+        "Pack in instance {instance_id} updated successfully!"
+    ));
 
     Ok(())
 }
@@ -57,7 +53,7 @@ pub fn update_with(host: &dyn Host, instance_id: &str, settings: &PackwizSetting
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake_host::{FakeHost, INSTANCE, SETTINGS, exit};
+    use crate::host::fake::{FakeHost, INSTANCE, SETTINGS, exit};
 
     const LIB: &str = "mods/lib-1.jar";
     const NEW_LIB: &str = "mods/lib-2.jar";
@@ -173,11 +169,29 @@ mod tests {
             disable.starts_with("Failed to disable contents: "),
             "{disable}"
         );
+        // The launcher logs what is returned.
+        assert!(host.errors.borrow().is_empty());
 
         host.put_content(LIB, true);
         host.installer = Box::new(|_, _| Ok(exit(1)));
         let installer = error(update(&host, INSTANCE));
         assert!(installer.contains("exited with code 1"), "{installer}");
+        assert_eq!(host.errors.take(), [disable]);
+    }
+
+    #[test]
+    fn should_log_what_stayed_enabled_after_a_failed_enabling() {
+        let mut host = installed();
+        host.enable_at_most = Some(0);
+        host.disable_fails = true;
+
+        let error = error(update(&host, INSTANCE));
+
+        assert!(error.starts_with("Failed to enable contents: "), "{error}");
+        assert_eq!(
+            host.errors.take(),
+            ["Failed to disable contents: a file is in use"]
+        );
     }
 
     #[test]
