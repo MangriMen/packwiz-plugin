@@ -4,10 +4,11 @@ members = ["packwiz", "packwiz-core", "xtask"]
 
 [workspace.dependencies]
 # The plugin SDK; it re-exports the plugin API (`aether-core-plugin-api`) as
-# `aether_core_plugin_pdk::api`. To build against a local checkout of the launcher instead, swap
-# `git = "https://github.com/MangriMen/aether.git"` for `path = "../aether/packages/aether-core-plugin-pdk"`.
+# `aether_core_plugin_pdk::api`. To build against a local checkout of the launcher instead, swap the
+# `git = …` of both for `path = "../aether/packages/<name>"`: the SDK and the API must come from the
+# same place.
 aether-core-plugin-pdk = { git = "https://github.com/MangriMen/aether.git", version = "0.2.0" }
-# The API without the SDK, from the same commit.
+# The API without the SDK.
 aether-core-plugin-api = { git = "https://github.com/MangriMen/aether.git" }
 
 [profile.release]

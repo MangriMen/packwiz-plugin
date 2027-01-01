@@ -10,8 +10,10 @@ use crate::{
 };
 
 pub const INSTANCE: &str = "one";
+/// Not the id the plugin has in its own manifest: it has to ask.
+pub const PLUGIN: &str = "packwiz-under-test";
 /// Where the plugin keeps its settings in the instance.
-pub const SETTINGS: &str = ".metadata/plugins/packwiz/packwiz.toml";
+pub const SETTINGS: &str = ".metadata/plugins/packwiz-under-test/packwiz.toml";
 
 type Files = RefCell<BTreeMap<String, Vec<u8>>>;
 type Installer = dyn Fn(&FakeHost, &CommandDto) -> Result<OutputDto>;
@@ -44,7 +46,7 @@ impl Default for FakeHost {
             created: RefCell::default(),
             commands: RefCell::default(),
             installer: Box::new(|_, _| Ok(exit(0))),
-            plugin_dir: format!("/instances/{INSTANCE}/.metadata/plugins/packwiz"),
+            plugin_dir: format!("/instances/{INSTANCE}/.metadata/plugins/{PLUGIN}"),
             has_java: true,
             enable_at_most: None,
             disable_fails: false,
@@ -105,7 +107,7 @@ impl Host for FakeHost {
     fn log(&self, _level: LogLevel, _message: &str) {}
 
     fn plugin_id(&self) -> Result<String> {
-        Ok("packwiz".to_owned())
+        Ok(PLUGIN.to_owned())
     }
 
     fn http_get(&self, url: &str) -> Result<(u16, Vec<u8>)> {
@@ -129,20 +131,24 @@ impl Host for FakeHost {
         Ok(format!("/instances/{instance_id}"))
     }
 
-    fn instance_plugin_dir(&self, _instance_id: &str) -> Result<String> {
+    fn instance_plugin_dir(&self, instance_id: &str) -> Result<String> {
+        assert_eq!(instance_id, INSTANCE);
         Ok(self.plugin_dir.clone())
     }
 
-    fn read_instance_file(&self, _instance_id: &str, path: &str) -> Result<Vec<u8>> {
+    fn read_instance_file(&self, instance_id: &str, path: &str) -> Result<Vec<u8>> {
+        assert_eq!(instance_id, INSTANCE);
         get(&self.files, path)
     }
 
-    fn write_instance_file(&self, _instance_id: &str, path: &str, bytes: Vec<u8>) -> Result<()> {
+    fn write_instance_file(&self, instance_id: &str, path: &str, bytes: Vec<u8>) -> Result<()> {
+        assert_eq!(instance_id, INSTANCE);
         self.put_in_instance(path, bytes);
         Ok(())
     }
 
-    fn list_contents(&self, _instance_id: &str) -> Result<Vec<Content>> {
+    fn list_contents(&self, instance_id: &str) -> Result<Vec<Content>> {
+        assert_eq!(instance_id, INSTANCE);
         let contents = self.contents.borrow();
         Ok(contents
             .iter()
@@ -153,7 +159,10 @@ impl Host for FakeHost {
             .collect())
     }
 
-    fn enable_contents(&self, _instance_id: &str, paths: Vec<String>) -> Result<()> {
+    fn enable_contents(&self, instance_id: &str, paths: Vec<String>) -> Result<()> {
+        assert_eq!(instance_id, INSTANCE);
+        // The launcher would take its lock for nothing.
+        assert!(!paths.is_empty());
         for (i, path) in paths.iter().enumerate() {
             if self.enable_at_most == Some(i) {
                 return Err(format!("{path} is in use").into());
@@ -163,7 +172,10 @@ impl Host for FakeHost {
         Ok(())
     }
 
-    fn disable_contents(&self, _instance_id: &str, paths: Vec<String>) -> Result<()> {
+    fn disable_contents(&self, instance_id: &str, paths: Vec<String>) -> Result<()> {
+        assert_eq!(instance_id, INSTANCE);
+        // The launcher would take its lock for nothing.
+        assert!(!paths.is_empty());
         if self.disable_fails {
             return Err("a file is in use".into());
         }

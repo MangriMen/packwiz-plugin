@@ -107,10 +107,8 @@ mod tests {
 
     #[test]
     fn should_touch_no_content_when_nothing_is_disabled() {
-        let mut host = installed();
+        let host = installed();
         host.put_content(LIB, false);
-        // Would fail if it were called.
-        host.enable_at_most = Some(0);
 
         update(&host, INSTANCE).unwrap();
 

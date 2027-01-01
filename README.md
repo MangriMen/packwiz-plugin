@@ -21,8 +21,9 @@ the API as `aether_core_plugin_pdk::api`. The API is described in the launcher's
 `Cargo.lock` pins the launcher commit the SDK comes from. `cargo update aether-core-plugin-pdk`
 moves it to the latest one.
 
-To build against a local checkout of the launcher, swap the `git = …` of
-`aether-core-plugin-pdk` in the root `Cargo.toml` for the `path` given in the comment above it.
+To build against a local checkout of the launcher, swap the `git = …` of `aether-core-plugin-pdk`
+and `aether-core-plugin-api` in the root `Cargo.toml` for the `path` given in the comment above
+them.
 
 ## Layout
 

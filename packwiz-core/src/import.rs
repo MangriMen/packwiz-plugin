@@ -96,7 +96,7 @@ mod tests {
     use aether_core_plugin_api::v0::ImportSourceDto;
 
     use super::*;
-    use crate::fake_host::{FakeHost, INSTANCE, exit};
+    use crate::fake_host::{FakeHost, INSTANCE, PLUGIN, exit};
 
     const URL: &str = "https://a.b/pack.toml";
     const FILE: &str = "/mnt/d/Мои паки/pack.toml";
@@ -148,7 +148,7 @@ neoforge = "20.4.237"
         ));
         let pack_info = instance.pack_info.as_ref().unwrap();
         assert_eq!(pack_info.version_id, "1.2.3");
-        assert_eq!(pack_info.provider_id.plugin_id, "packwiz");
+        assert_eq!(pack_info.provider_id.plugin_id, PLUGIN);
         assert_eq!(pack_info.provider_id.capability_id, "packwiz");
     }
 
