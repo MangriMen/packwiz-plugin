@@ -1,5 +1,6 @@
 //! The functions the launcher calls. Each one hands over to the module that does the work.
 
+mod disabled;
 mod host;
 mod import;
 mod installer;
