@@ -2,13 +2,16 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::{Result, parse};
+
 /// What the plugin needs of a `pack.toml`.
 #[derive(Debug, Deserialize)]
 pub struct PackwizPack {
     pub name: String,
     /// Optional in the format: packwiz leaves it out when the author gave none.
     pub version: Option<String>,
-    pub index: PackIndex,
+    #[expect(dead_code, reason = "see `PackIndex`")]
+    index: PackIndex,
     pub versions: PackVersions,
 }
 
@@ -16,10 +19,11 @@ pub struct PackwizPack {
 /// is refused before an instance is created for it.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub struct PackIndex {
-    pub file: String,
-    pub hash_format: String,
-    pub hash: String,
+#[expect(dead_code, reason = "only has to be there")]
+struct PackIndex {
+    file: String,
+    hash_format: String,
+    hash: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,8 +51,8 @@ const MOD_LOADERS: [(&str, ModLoader); 4] = [
 ];
 
 impl PackwizPack {
-    pub fn from_toml(bytes: &[u8]) -> Result<Self, String> {
-        toml::from_slice(bytes).map_err(|e| format!("Failed to parse pack.toml: {e}"))
+    pub fn from_toml(bytes: &[u8]) -> Result<Self> {
+        parse::toml("pack.toml", bytes)
     }
 }
 
@@ -57,7 +61,7 @@ impl PackVersions {
     ///
     /// A pack of a loader not known here is an error: created without it, the instance would
     /// start with none of its mods.
-    pub fn mod_loader(&self) -> Result<Option<(ModLoader, &str)>, String> {
+    pub fn mod_loader(&self) -> Result<Option<(ModLoader, &str)>> {
         for (name, loader) in MOD_LOADERS {
             if let Some(version) = self.components.get(name) {
                 return Ok(Some((loader, version)));
@@ -65,7 +69,9 @@ impl PackVersions {
         }
 
         match self.components.iter().next() {
-            Some((name, version)) => Err(format!("Unsupported mod loader: {name} {version}")),
+            Some((name, version)) => {
+                Err(format!("Unsupported mod loader: {name} {version}").into())
+            }
             None => Ok(None),
         }
     }
@@ -97,7 +103,9 @@ minecraft = "1.20.4"
     /// The error of the pack without `line`.
     fn error_without(line: &str) -> String {
         assert!(PACK.contains(line));
-        PackwizPack::from_toml(PACK.replace(line, "").as_bytes()).unwrap_err()
+        PackwizPack::from_toml(PACK.replace(line, "").as_bytes())
+            .unwrap_err()
+            .to_string()
     }
 
     #[test]
@@ -148,13 +156,13 @@ minecraft = "1.20.4"
         ] {
             let pack = pack(&format!("{name} = \"1.0\""));
 
-            assert_eq!(pack.versions.mod_loader(), Ok(Some((loader, "1.0"))));
+            assert_eq!(pack.versions.mod_loader().unwrap(), Some((loader, "1.0")));
         }
     }
 
     #[test]
     fn should_find_no_mod_loader_in_a_vanilla_pack() {
-        assert_eq!(pack("").versions.mod_loader(), Ok(None));
+        assert_eq!(pack("").versions.mod_loader().unwrap(), None);
     }
 
     #[test]
@@ -162,7 +170,8 @@ minecraft = "1.20.4"
         let error = pack("liteloader = \"1.0\"")
             .versions
             .mod_loader()
-            .unwrap_err();
+            .unwrap_err()
+            .to_string();
 
         assert_eq!(error, "Unsupported mod loader: liteloader 1.0");
     }
@@ -172,8 +181,8 @@ minecraft = "1.20.4"
         let pack = pack("another = \"2.0\"\nforge = \"1.0\"");
 
         assert_eq!(
-            pack.versions.mod_loader(),
-            Ok(Some((ModLoader::Forge, "1.0")))
+            pack.versions.mod_loader().unwrap(),
+            Some((ModLoader::Forge, "1.0"))
         );
     }
 }

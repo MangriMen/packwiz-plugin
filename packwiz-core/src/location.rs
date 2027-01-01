@@ -1,0 +1,124 @@
+//! Where the files of a pack are read from.
+
+use aether_core_plugin_api::v0::ImportSourceDto;
+
+use crate::{Result, ResultExt, host::Host};
+
+/// Where a file of the pack is: on the web, or in a folder the user granted the plugin.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PackLocation {
+    Url(String),
+    /// The plugin-side path.
+    File(String),
+}
+
+impl PackLocation {
+    /// From the `pack_path` of the settings, which is [`PackLocation::as_str`] of the import.
+    pub fn from_pack_path(path: &str) -> Self {
+        if path.starts_with("http://") || path.starts_with("https://") {
+            Self::Url(path.to_owned())
+        } else {
+            Self::File(path.to_owned())
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Url(location) | Self::File(location) => location,
+        }
+    }
+
+    /// The file at `relative_path` from the folder this one is in.
+    pub fn beside(&self, relative_path: &str) -> Self {
+        let in_folder_of = |path: &str| {
+            let folder = path.rsplit_once('/').map_or(".", |(folder, _)| folder);
+            format!("{folder}/{relative_path}")
+        };
+
+        match self {
+            Self::Url(url) => Self::Url(in_folder_of(
+                url.split_once('?').map_or(url, |(url, _)| url),
+            )),
+            Self::File(path) => Self::File(in_folder_of(path)),
+        }
+    }
+
+    pub fn read(&self, host: &dyn Host) -> Result<Vec<u8>> {
+        match self {
+            Self::Url(url) => {
+                let context = || format!("Failed to download {url}");
+                let (status, body) = host.http_get(url).context(context())?;
+
+                // A 404 page must never be parsed as a pack.
+                if !(200..300).contains(&status) {
+                    return Err(format!("{}: it responded with HTTP {status}", context()).into());
+                }
+
+                Ok(body)
+            }
+            Self::File(path) => host
+                .read_granted_file(path)
+                .context(format!("Failed to read {path}")),
+        }
+    }
+}
+
+impl From<&ImportSourceDto> for PackLocation {
+    fn from(source: &ImportSourceDto) -> Self {
+        match source {
+            ImportSourceDto::Url { url } => Self::Url(url.clone()),
+            ImportSourceDto::File { path } => Self::File(path.clone()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake_host::FakeHost;
+
+    #[test]
+    fn should_find_the_file_beside_the_pack() {
+        for (pack, beside) in [
+            ("https://a.b/c/pack.toml", "https://a.b/c/mods/x.pw.toml"),
+            (
+                "https://a.b/c/pack.toml?token=d/e",
+                "https://a.b/c/mods/x.pw.toml",
+            ),
+            (
+                "/mnt/d/Мой пак?/pack.toml",
+                "/mnt/d/Мой пак?/mods/x.pw.toml",
+            ),
+            ("pack.toml", "./mods/x.pw.toml"),
+        ] {
+            let location = PackLocation::from_pack_path(pack);
+
+            assert_eq!(location.as_str(), pack);
+            assert_eq!(location.beside("mods/x.pw.toml").as_str(), beside);
+        }
+    }
+
+    #[test]
+    fn should_read_a_url_from_the_web_and_a_path_from_the_disk() {
+        let host = FakeHost::default();
+        host.put_on_web("https://a.b/pack.toml", "web");
+        host.put_on_disk("/mnt/d/pack.toml", "disk");
+        let read = |path: &str| PackLocation::from_pack_path(path).read(&host);
+
+        assert_eq!(read("https://a.b/pack.toml").unwrap(), b"web");
+        assert_eq!(read("/mnt/d/pack.toml").unwrap(), b"disk");
+        assert!(read("/mnt/d/other.toml").is_err());
+    }
+
+    #[test]
+    fn should_not_take_an_error_page_for_the_file() {
+        let error = PackLocation::from_pack_path("https://a.b/pack.toml")
+            .read(&FakeHost::default())
+            .unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "Failed to download https://a.b/pack.toml: it responded with HTTP 404"
+        );
+    }
+}

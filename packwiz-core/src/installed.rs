@@ -2,6 +2,14 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::{
+    Result,
+    host::{Host, LogLevel},
+    parse,
+};
+
+const FILE_NAME: &str = "packwiz.json";
+
 /// What `packwiz-installer` installed, from the `packwiz.json` it keeps in the instance: the
 /// entries of the pack's index and where the file of each one went.
 ///
@@ -21,8 +29,18 @@ struct InstalledFile {
 }
 
 impl InstalledFiles {
-    pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
-        serde_json::from_slice(bytes).map_err(|e| format!("Failed to parse packwiz.json: {e}"))
+    /// Empty when there is no record or it cannot be read: a file that changed its name cannot be
+    /// followed then, which is no reason to refuse the update.
+    pub fn load(host: &dyn Host, instance_id: &str) -> Self {
+        host.read_instance_file(instance_id, FILE_NAME)
+            .and_then(|bytes| parse::json(FILE_NAME, &bytes))
+            .inspect_err(|e| {
+                host.log(
+                    LogLevel::Warn,
+                    &format!("Can't tell what the pack installed: {e}"),
+                );
+            })
+            .unwrap_or_default()
     }
 
     /// The entry whose file is at `path`.
@@ -88,14 +106,13 @@ impl InstalledFiles {
 }
 
 /// Where the file that the `.pw.toml` at `entry` describes goes: next to it.
-pub fn download_location(entry: &str, metafile: &[u8]) -> Result<String, String> {
+pub fn download_location(entry: &str, metafile: &[u8]) -> Result<String> {
     #[derive(Deserialize)]
     struct Metafile {
         filename: String,
     }
 
-    let Metafile { filename } =
-        toml::from_slice(metafile).map_err(|e| format!("Failed to parse {entry}: {e}"))?;
+    let Metafile { filename } = parse::toml(entry, metafile)?;
 
     Ok(match entry.rsplit_once('/') {
         Some((folder, _)) => format!("{folder}/{filename}"),
@@ -106,6 +123,7 @@ pub fn download_location(entry: &str, metafile: &[u8]) -> Result<String, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake_host::{FakeHost, INSTANCE};
 
     // As packwiz-installer v0.5.14 writes it.
     const INSTALLED: &str = r#"{
@@ -146,16 +164,26 @@ mod tests {
 
     #[test]
     fn should_read_the_record_of_the_installer() {
-        let installed = InstalledFiles::from_json(INSTALLED.as_bytes()).unwrap();
+        let host = FakeHost::default();
+        host.put_in_instance(FILE_NAME, INSTALLED);
+
+        let installed = InstalledFiles::load(&host, INSTANCE);
 
         assert_eq!(installed.entry_at(OLD), Some(LIB));
         assert_eq!(installed.location_of(LIB), Some(OLD));
         assert_eq!(installed.entry_at("config/a.txt"), Some("config/a.txt"));
         assert_eq!(installed.location_of("mods/server.pw.toml"), None);
+    }
 
-        let empty = InstalledFiles::from_json(b"{}").unwrap();
-        assert_eq!(empty.entry_at(OLD), None);
-        assert!(InstalledFiles::from_json(b"").is_err());
+    #[test]
+    fn should_know_of_no_files_without_a_record() {
+        let host = FakeHost::default();
+        assert!(InstalledFiles::load(&host, INSTANCE).files.is_empty());
+
+        for record in ["{}", "", "{\"cachedFiles\": 1}"] {
+            host.put_in_instance(FILE_NAME, record);
+            assert!(InstalledFiles::load(&host, INSTANCE).files.is_empty());
+        }
     }
 
     #[test]
@@ -225,12 +253,12 @@ mod tests {
         let metafile = b"name = \"Lib\"\nfilename = \"lib-2.jar\"\nside = \"both\"\n";
 
         assert_eq!(
-            download_location("mods/lib.pw.toml", metafile),
-            Ok("mods/lib-2.jar".to_owned())
+            download_location("mods/lib.pw.toml", metafile).unwrap(),
+            "mods/lib-2.jar"
         );
         assert_eq!(
-            download_location("lib.pw.toml", metafile),
-            Ok("lib-2.jar".to_owned())
+            download_location("lib.pw.toml", metafile).unwrap(),
+            "lib-2.jar"
         );
         assert!(download_location("mods/lib.pw.toml", b"name = \"Lib\"").is_err());
     }
