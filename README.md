@@ -22,7 +22,15 @@ the API as `aether_core_plugin_pdk::api`. The API is described in the launcher's
 moves it to the latest one.
 
 To build against a local checkout of the launcher, swap the `git = …` of
-`aether-core-plugin-pdk` in `packwiz/Cargo.toml` for the `path` given in the comment above it.
+`aether-core-plugin-pdk` in the root `Cargo.toml` for the `path` given in the comment above it.
+
+## Layout
+
+* `packwiz-core`: what the plugin does. It reaches the launcher only through the `Host` trait, so
+  its tests run without one.
+* `packwiz`: the wasm. It exports the functions the launcher calls and implements `Host` with the
+  launcher's host functions.
+* `xtask`: the build.
 
 ## Building
 
@@ -35,9 +43,7 @@ cargo xtask build     # only the wasm
 cargo xtask clean
 ```
 
-The tests run with `cargo test --workspace --exclude packwiz`: the plugin itself links only for
-wasm. What can be tested without the launcher, the reading of `pack.toml` and of the plugin's
-settings, is in `packwiz-format`.
+The tests run with `cargo test --workspace --exclude packwiz`: that crate links only for wasm.
 
 The package is `target/wasm32-wasip1/release/package/packwiz.zip` (the wasm, `manifest.json`
 and `capabilities.json`; the unzipped files are in `target/wasm32-wasip1/release/bundle/`).
