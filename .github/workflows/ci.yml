@@ -1,10 +1,16 @@
 name: CI
 
 on:
+  pull_request:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -16,10 +22,28 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip1
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: "packwiz-plugin-cache"
+
+      # Stops here if Cargo.lock does not match the manifests; the steps below then use it as is.
+      - name: Check Cargo.lock
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      # The plugin links only for wasm, so it is linted for its own target.
+      - name: Lint the plugin
+        run: cargo clippy -p packwiz --target wasm32-wasip1 -- -D warnings
+
+      - name: Lint the other crates
+        run: cargo clippy --workspace --exclude packwiz --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --exclude packwiz
 
       - name: Build plugin package
         run: cargo xtask package

@@ -18,6 +18,9 @@ the API as `aether_core_plugin_pdk::api`. The API is described in the launcher's
   links only these; `cargo xtask package` fails when the wasm imports one that is not listed and
   warns about one that is listed but not imported.
 
+`Cargo.lock` pins the launcher commit the SDK comes from. `cargo update aether-core-plugin-pdk`
+moves it to the latest one.
+
 To build against a local checkout of the launcher, swap the `git = …` of
 `aether-core-plugin-pdk` in `packwiz/Cargo.toml` for the `path` given in the comment above it.
 
