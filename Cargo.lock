@@ -34,6 +34,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "aether-plugin-build"
+version = "0.1.0"
+dependencies = [
+ "aether-core-plugin-api",
+ "anyhow",
+ "clap",
+ "semver",
+ "serde",
+ "serde_json",
+ "wasmparser",
+ "zip",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1195,13 +1209,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "clap",
- "semver",
- "serde",
- "serde_json",
- "wasmparser",
- "zip",
+ "aether-plugin-build",
 ]
 
 [[package]]

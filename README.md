@@ -11,7 +11,7 @@ Built for plugin API `0.5` and ready for `0.6`, with `aether-core-plugin-pdk`, w
 the API as `aether_core_plugin_pdk::api`. The API is described in the launcher's
 [`packages/aether-core-plugin-api/README.md`](https://github.com/MangriMen/aether/blob/main/packages/aether-core-plugin-api/README.md).
 
-`[package.metadata]` of `packwiz/Cargo.toml` holds what goes into the manifest:
+`[package.metadata.aether-plugin]` of `packwiz/Cargo.toml` holds what goes into the manifest:
 
 * `api_version` → `api.version`, a SemVer requirement checked against the launcher's API version;
 * `host_functions` → `api.hostFunctions`, every host function the wasm imports. The launcher
@@ -31,18 +31,23 @@ them.
   its tests run without one.
 * `packwiz`: the wasm. It exports the functions the launcher calls and implements `Host` with the
   launcher's host functions.
-* `xtask`: the build.
+* `aether-plugin-build`: builds and packages a plugin. Nothing in it is about packwiz: another
+  plugin needs only the metadata above and an `xtask` that calls it.
+* `xtask`: calls it.
 
 ## Building
 
 Needs the `wasm32-wasip1` target (`rustup target add wasm32-wasip1`).
 
 ```sh
-cargo xtask package   # build, check the host functions, write the manifest and zip it
+cargo xtask package   # build, check the wasm, write the manifest and zip it
 cargo xtask bundle    # the same without the zip
 cargo xtask build     # only the wasm
 cargo xtask clean
 ```
+
+`--id <id>` of `package` and `bundle` makes a copy under another id, to install next to the original.
+Both also fail when `capabilities.json` names a handler the wasm does not export.
 
 The tests run with `cargo test --workspace --exclude packwiz`: that crate links only for wasm.
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["packwiz", "packwiz-core", "xtask"]
+members = ["aether-plugin-build", "packwiz", "packwiz-core", "xtask"]
 
 [workspace.dependencies]
 # The plugin SDK; it re-exports the plugin API (`aether-core-plugin-api`) as
