@@ -1,10 +1,10 @@
 use crate::features::instance::{instance_get_dir, instance_plugin_get_dir};
 
 /// Path of `file_name` inside this plugin's per-instance directory, **relative to the instance
-/// root** — the form `write_instance_file` takes (T-1.5.A.1).
+/// root** — the form `read_instance_file` and `write_instance_file` take.
 ///
 /// The plugin only knows its own directory as a plugin-space path
-/// (`/instances/<id>/.metadata/plugins/<plugin_id>`), which the host function does not accept.
+/// (`/instances/<id>/.metadata/plugins/<plugin_id>`), which these host functions do not accept.
 /// Both that path and the instance root come from the same host and the same space, so the
 /// relative form is the second with the first stripped off. Computed rather than hardcoded:
 /// neither this plugin's id nor the core's layout of `.metadata` belongs in the plugin.

@@ -1,5 +1,3 @@
-pub const PACKWIZ_INSTALLER_FILE_NAME: &str = "packwiz-installer.jar";
-
 /// A jar the plugin runs, pinned to a release and to its digest.
 ///
 /// The host downloads it with `download_to_cache` and refuses anything whose sha256 differs, so

@@ -7,8 +7,8 @@ sha256) in the instance, before every launch when the instance's settings ask fo
 
 ## Plugin API
 
-Built for plugin API `0.5` with `aether-core-plugin-pdk`, which re-exports the API as
-`aether_core_plugin_pdk::api`. The API is described in the launcher's
+Built for plugin API `0.5` and ready for `0.6`, with `aether-core-plugin-pdk`, which re-exports
+the API as `aether_core_plugin_pdk::api`. The API is described in the launcher's
 [`packages/aether-core-plugin-api/README.md`](https://github.com/MangriMen/aether/blob/main/packages/aether-core-plugin-api/README.md).
 
 `[package.metadata]` of `packwiz/Cargo.toml` holds what goes into the manifest:
