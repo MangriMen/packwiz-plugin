@@ -1,10 +1,10 @@
 //! Brings an instance up to date with its pack.
 
-use aether_core_plugin_pdk::{self as pdk, api::v0::ChangeContentsParamsDto};
+use aether_core_plugin_pdk as pdk;
 use packwiz_format::PackwizSettings;
 
 use crate::{
-    ResultExt,
+    disabled::DisabledContents,
     host::{LogLevel, log},
     installer, settings,
 };
@@ -32,22 +32,10 @@ pub fn update_with(instance_id: &str, settings: &PackwizSettings) -> crate::Resu
 
     let command = installer::command(instance_id, &settings.pack_path)?;
 
-    // The installer knows a content file only by its enabled name.
-    let disabled = disabled_contents(instance_id)?;
-    if let Some(contents) = &disabled {
-        pdk::host::enable_contents(contents.clone())
-            .inspect_err(|e| log(LogLevel::Error, e.to_string()))
-            .context("Failed to enable contents")?;
-    }
-
-    // Whatever the installer did, the contents the user had disabled are disabled again before
-    // its result is looked at.
+    let disabled = DisabledContents::enable(instance_id)?;
     let updated = pdk::host::run_command(command).and_then(|output| installer::succeeded(&output));
-    let restored = disabled.map_or(Ok(()), |contents| {
-        pdk::host::disable_contents(contents)
-            .inspect_err(|e| log(LogLevel::Error, e.to_string()))
-            .context("Failed to disable contents")
-    });
+    // Whatever the installer did, and before its result is looked at.
+    let restored = disabled.map_or(Ok(()), |contents| contents.disable(&settings.pack_path));
 
     // The installer's failure goes first: the other one may only follow from it.
     updated?;
@@ -59,21 +47,4 @@ pub fn update_with(instance_id: &str, settings: &PackwizSettings) -> crate::Resu
     );
 
     Ok(())
-}
-
-/// The contents the user disabled, `None` when there are none.
-fn disabled_contents(instance_id: &str) -> crate::Result<Option<ChangeContentsParamsDto>> {
-    let paths: Vec<String> = pdk::host::list_content(instance_id)
-        .inspect_err(|e| log(LogLevel::Error, e.to_string()))
-        .context("Failed to list contents")?
-        .files
-        .into_values()
-        .filter(|content| content.disabled)
-        .map(|content| content.content_path)
-        .collect();
-
-    Ok((!paths.is_empty()).then(|| ChangeContentsParamsDto {
-        instance_id: instance_id.to_owned(),
-        paths,
-    }))
 }
