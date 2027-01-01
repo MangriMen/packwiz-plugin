@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use aether_core_plugin_pdk::{
     self as pdk,
-    api::v0::{ChangeContentsParamsDto, ReadInstanceFileParamsDto},
+    api::v0::{ChangeContentsParamsDto, ContentFileDto, ReadInstanceFileParamsDto},
 };
 use packwiz_format::{InstalledFiles, download_location};
 
@@ -27,11 +27,8 @@ pub struct DisabledContents<'a> {
 impl<'a> DisabledContents<'a> {
     /// Enable what is disabled in the instance. `None` when nothing is.
     pub fn enable(instance_id: &'a str) -> crate::Result<Option<Self>> {
-        let paths: Vec<String> = pdk::host::list_content(instance_id)
-            .inspect_err(|e| log(LogLevel::Error, e.to_string()))
-            .context("Failed to list contents")?
-            .files
-            .into_values()
+        let paths: Vec<String> = list_contents(instance_id)?
+            .into_iter()
             .filter(|content| content.disabled)
             .map(|content| content.content_path)
             .collect();
@@ -42,12 +39,12 @@ impl<'a> DisabledContents<'a> {
 
         let installed = installed_files(instance_id);
 
-        pdk::host::enable_contents(ChangeContentsParamsDto {
-            instance_id: instance_id.to_owned(),
-            paths: paths.clone(),
-        })
-        .inspect_err(|e| log(LogLevel::Error, e.to_string()))
-        .context("Failed to enable contents")?;
+        if let Err(e) = pdk::host::enable_contents(params(instance_id, paths.clone())) {
+            log(LogLevel::Error, e.to_string());
+            // Some of them may be enabled by now.
+            let _ = disable_contents(instance_id, paths);
+            return Err(e).context("Failed to enable contents");
+        }
 
         Ok(Some(Self {
             instance_id,
@@ -56,42 +53,62 @@ impl<'a> DisabledContents<'a> {
         }))
     }
 
-    /// Disable them again. The host passes over a path whose file is gone.
-    pub fn disable(self, pack_path: &str, updated: bool) -> crate::Result<()> {
+    /// Disable them again, whatever the installer did.
+    pub fn disable(self, pack_path: &str) -> crate::Result<()> {
         let installed = installed_files(self.instance_id);
-        // The installer writes its record at the very end. When it did not get there, the record
-        // has the old names and the files may have the new ones.
-        let present = (!updated)
-            .then(|| content_paths(self.instance_id))
-            .flatten();
+        let present: Option<HashSet<String>> = list_contents(self.instance_id)
+            .ok()
+            .map(|contents| contents.into_iter().map(|c| c.content_path).collect());
 
-        let paths = self
-            .paths
-            .into_iter()
-            .map(|path| {
-                let Some(entry) = self.installed.entry_at(&path) else {
-                    return path;
-                };
-
-                match (installed.location_of(entry), &present) {
-                    (Some(location), _) if location != path => location.to_owned(),
-                    (_, Some(present)) if entry != path && !present.contains(&path) => {
+        let mut paths = Vec::new();
+        for path in self.paths {
+            if let Some(entry) = self.installed.entry_at(&path) {
+                let location = match (installed.location_of(entry), &present) {
+                    (Some(location), _) if location != path => Some(location.to_owned()),
+                    // The installer writes its record at the very end. When it did not get there,
+                    // the record has the old name and the file may have the new one.
+                    (Some(_), Some(present)) if entry != path && !present.contains(&path) => {
                         location_in_pack(pack_path, entry)
                             .filter(|location| present.contains(location))
-                            .unwrap_or(path)
                     }
-                    _ => path,
-                }
-            })
-            .collect();
+                    _ => None,
+                };
+                paths.extend(location);
 
-        pdk::host::disable_contents(ChangeContentsParamsDto {
-            instance_id: self.instance_id.to_owned(),
-            paths,
-        })
+                // The pack gave the old name to another file, which was not disabled.
+                if installed.entry_at(&path).is_some_and(|now| now != entry) {
+                    continue;
+                }
+            }
+
+            // The old name too, in case its file is still there: the host passes over a path
+            // without one.
+            paths.push(path);
+        }
+
+        disable_contents(self.instance_id, paths)
+    }
+}
+
+fn params(instance_id: &str, paths: Vec<String>) -> ChangeContentsParamsDto {
+    ChangeContentsParamsDto {
+        instance_id: instance_id.to_owned(),
+        paths,
+    }
+}
+
+fn disable_contents(instance_id: &str, paths: Vec<String>) -> crate::Result<()> {
+    pdk::host::disable_contents(params(instance_id, paths))
         .inspect_err(|e| log(LogLevel::Error, e.to_string()))
         .context("Failed to disable contents")
-    }
+}
+
+fn list_contents(instance_id: &str) -> crate::Result<Vec<ContentFileDto>> {
+    let contents = pdk::host::list_content(instance_id)
+        .inspect_err(|e| log(LogLevel::Error, e.to_string()))
+        .context("Failed to list contents")?;
+
+    Ok(contents.files.into_values().collect())
 }
 
 /// The installer's record. Without it a file that changed its name cannot be followed, which is
@@ -109,19 +126,6 @@ fn installed_files(instance_id: &str) -> InstalledFiles {
         );
     })
     .unwrap_or_default()
-}
-
-fn content_paths(instance_id: &str) -> Option<HashSet<String>> {
-    pdk::host::list_content(instance_id)
-        .inspect_err(|e| log(LogLevel::Warn, format!("Failed to list contents: {e}")))
-        .ok()
-        .map(|contents| {
-            contents
-                .files
-                .into_values()
-                .map(|content| content.content_path)
-                .collect()
-        })
 }
 
 /// Where the pack, as it is now, puts the file of `entry`.

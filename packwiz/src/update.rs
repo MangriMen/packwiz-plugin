@@ -35,9 +35,7 @@ pub fn update_with(instance_id: &str, settings: &PackwizSettings) -> crate::Resu
     let disabled = DisabledContents::enable(instance_id)?;
     let updated = pdk::host::run_command(command).and_then(|output| installer::succeeded(&output));
     // Whatever the installer did, and before its result is looked at.
-    let restored = disabled.map_or(Ok(()), |contents| {
-        contents.disable(&settings.pack_path, updated.is_ok())
-    });
+    let restored = disabled.map_or(Ok(()), |contents| contents.disable(&settings.pack_path));
 
     // The installer's failure goes first: the other one may only follow from it.
     updated?;
