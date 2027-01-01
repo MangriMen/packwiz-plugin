@@ -40,7 +40,6 @@ crate-type = ["cdylib"]
 [dependencies]
 extism-pdk = "1.4.1"
 packwiz-format = { path = "../packwiz-format" }
-path-slash = "0.2"
 
 # The plugin SDK; it re-exports the plugin API (`aether-core-plugin-api`) as
 # `aether_core_plugin_pdk::api`. To build against a local checkout of the launcher instead, swap
