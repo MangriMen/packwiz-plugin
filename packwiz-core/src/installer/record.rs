@@ -3,11 +3,33 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use aether_core_plugin_api::v0::HostError;
 use serde::Deserialize;
 
-use crate::{Result, host::Host, parse};
+use crate::{
+    Result, ResultExt, host::Host, pack::PackwizPack, parse, plugin_folder::plugin_folder,
+};
 
 const FILE_NAME: &str = "packwiz.json";
+
+/// Where the record is, from the folder of the instance. Left to itself the installer puts it
+/// right in that folder, which is closed to the plugin.
+pub fn record_path(host: &dyn Host, instance_id: &str) -> Result<String> {
+    Ok(format!("{}/{FILE_NAME}", plugin_folder(host, instance_id)?))
+}
+
+/// Start the record of a new instance, which the installer fills in.
+///
+/// An instance of a plugin that kept the record elsewhere is told by having none. This one has to
+/// have it also when its first installation does not finish.
+pub fn start_record(host: &dyn Host, instance_id: &str) -> Result<()> {
+    host.write_instance_file(
+        instance_id,
+        &record_path(host, instance_id)?,
+        b"{}".to_vec(),
+    )
+    .context(format!("Failed to write {FILE_NAME}"))
+}
 
 /// The entries of the pack's index and where the file of each one went.
 ///
@@ -17,6 +39,16 @@ const FILE_NAME: &str = "packwiz.json";
 pub struct InstalledFiles {
     #[serde(rename = "cachedFiles", default)]
     files: BTreeMap<String, InstalledFile>,
+    /// Of the `pack.toml` that was installed last. Absent before the first installation finished.
+    #[serde(rename = "packFileHash")]
+    pack: Option<FileHash>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FileHash {
+    #[serde(rename = "type")]
+    algorithm: String,
+    value: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -27,13 +59,30 @@ struct InstalledFile {
 }
 
 impl InstalledFiles {
-    /// Empty when there is no record or it cannot be read: a file that changed its name cannot be
-    /// followed then, which is no reason to refuse the update.
-    pub fn load(host: &dyn Host, instance_id: &str) -> Self {
-        host.read_instance_file(instance_id, FILE_NAME)
-            .and_then(|bytes| parse::json(FILE_NAME, &bytes))
-            .inspect_err(|e| host.warn(&format!("Can't tell what the pack installed: {e}")))
-            .unwrap_or_default()
+    /// Without the record the installer takes the update for the first installation, and leaves
+    /// the old version of every mod beside the new one. So a missing record is an error, and it
+    /// says what to do: the user can reach the old place of the record, the plugin cannot.
+    pub fn load(host: &dyn Host, instance_id: &str) -> Result<Self> {
+        let folder = plugin_folder(host, instance_id)?;
+
+        match host.read_instance_file(instance_id, &format!("{folder}/{FILE_NAME}")) {
+            Ok(bytes) => parse::json(FILE_NAME, &bytes),
+            Err(e) if matches!(e.0.host, Some(HostError::NotFound { .. })) => Err(format!(
+                "This instance was installed by an older version of the plugin. Move \
+                 `{FILE_NAME}` from the instance folder to `{folder}/` inside it, then update \
+                 again. If there is no such file, the pack was never fully installed: import it \
+                 again."
+            )
+            .into()),
+            Err(e) => Err(e).context(format!("Failed to read {FILE_NAME}")),
+        }
+    }
+
+    /// Whether the files are of this very `pack.toml`.
+    pub fn is_of(&self, pack: &PackwizPack) -> bool {
+        self.pack.as_ref().is_some_and(|hash| {
+            hash.algorithm == "sha256" && hash.value.eq_ignore_ascii_case(&pack.sha256)
+        })
     }
 
     fn entry_at(&self, path: &str) -> Option<&str> {
@@ -114,7 +163,7 @@ pub fn download_location(entry: &str, metafile: &[u8]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::fake::{FakeHost, INSTANCE};
+    use crate::host::fake::{FakeHost, INSTANCE, RECORD};
 
     // As packwiz-installer v0.5.14 writes it.
     const INSTALLED: &str = r#"{
@@ -141,6 +190,7 @@ mod tests {
                     (entry.to_owned(), InstalledFile { location })
                 })
                 .collect(),
+            pack: None,
         }
     }
 
@@ -160,9 +210,9 @@ mod tests {
     #[test]
     fn should_read_the_record_of_the_installer() {
         let host = FakeHost::default();
-        host.put_in_instance(FILE_NAME, INSTALLED);
+        host.put_in_instance(RECORD, INSTALLED);
 
-        let installed = InstalledFiles::load(&host, INSTANCE);
+        let installed = InstalledFiles::load(&host, INSTANCE).unwrap();
 
         assert_eq!(installed.entry_at(OLD), Some(LIB));
         assert_eq!(installed.location_of(LIB), Some(OLD));
@@ -171,13 +221,37 @@ mod tests {
     }
 
     #[test]
-    fn should_know_of_no_files_without_a_record() {
+    fn should_know_of_no_files_in_a_new_instance() {
         let host = FakeHost::default();
-        assert!(InstalledFiles::load(&host, INSTANCE).files.is_empty());
 
-        for record in ["{}", "", "{\"cachedFiles\": 1}"] {
-            host.put_in_instance(FILE_NAME, record);
-            assert!(InstalledFiles::load(&host, INSTANCE).files.is_empty());
+        start_record(&host, INSTANCE).unwrap();
+
+        let installed = InstalledFiles::load(&host, INSTANCE).unwrap();
+        assert!(installed.files.is_empty());
+        assert!(installed.pack.is_none());
+    }
+
+    #[test]
+    fn should_tell_a_missing_record_from_a_broken_one() {
+        let host = FakeHost::default();
+        let error = || {
+            InstalledFiles::load(&host, INSTANCE)
+                .unwrap_err()
+                .to_string()
+        };
+
+        // In one line: the launcher shows a line break as `\n`.
+        let missing = error();
+        assert!(missing.starts_with("This instance was installed by an older version"));
+        assert!(!missing.contains('\n'), "{missing}");
+
+        for broken in ["", "{\"cachedFiles\": 1}"] {
+            host.put_in_instance(RECORD, broken);
+            let broken = error();
+            assert!(
+                broken.starts_with("Failed to parse packwiz.json: "),
+                "{broken}"
+            );
         }
     }
 

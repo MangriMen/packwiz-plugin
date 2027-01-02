@@ -1,16 +1,16 @@
 //! Creates an instance from a `pack.toml` and installs the pack into it.
 
 use aether_core_plugin_api::v0::{
-    LoaderVersionPreferenceDto, ModLoaderDto, NewInstanceDto, PackInfoDto, PluginImportInstanceDto,
-    ProviderIdDto,
+    InstanceGameDto, NewInstanceDto, PackInfoDto, PluginImportInstanceDto, ProviderIdDto,
 };
 
 use crate::{
     Result,
     host::{Host, LogLevel},
+    installer::{self, InstalledFiles},
     pack::{PackLocation, PackwizPack},
     settings::PackwizSettings,
-    update::update_with,
+    update::PackUpdate,
 };
 
 /// The importer and the updater in `capabilities.json`.
@@ -22,12 +22,16 @@ pub fn import(host: &dyn Host, params: &PluginImportInstanceDto) -> Result<()> {
     }
 
     let location = PackLocation::from(&params.source);
-    let pack = PackwizPack::from_toml(&location.read(host)?)?;
+    let pack = PackwizPack::read(host, &location)?;
     host.debug(&format!("Pack loaded: {}", pack.name));
     host.log(LogLevel::Trace, &format!("Pack: {pack:?}"));
 
-    let instance_id = create_instance(host, &pack)?;
+    let game = pack.game()?;
+    let instance_id = create_instance(host, &pack, game.clone())?;
     host.debug(&format!("Instance created: {instance_id}"));
+
+    // Before the settings: an instance with them and without the record is taken for an old one.
+    installer::start_record(host, &instance_id)?;
 
     let settings = PackwizSettings {
         pack_path: location.as_str().to_owned(),
@@ -36,26 +40,26 @@ pub fn import(host: &dyn Host, params: &PluginImportInstanceDto) -> Result<()> {
     settings.save(host, &instance_id)?;
     host.debug(&format!("Pack settings saved: {settings:?}"));
 
-    update_with(host, &instance_id, &settings)?;
+    // The report has nowhere to go: an importer answers nothing.
+    PackUpdate {
+        host,
+        instance_id: &instance_id,
+        location,
+        pack,
+        installed: InstalledFiles::default(),
+    }
+    .install(&game)?;
     host.debug("Import completed successfully");
 
     Ok(())
 }
 
-fn create_instance(host: &dyn Host, pack: &PackwizPack) -> Result<String> {
-    let (mod_loader, loader_version) = match pack.versions.mod_loader()? {
-        Some((loader, version)) => (
-            loader,
-            Some(LoaderVersionPreferenceDto::Exact(version.to_owned())),
-        ),
-        None => (ModLoaderDto::Vanilla, None),
-    };
-
+fn create_instance(host: &dyn Host, pack: &PackwizPack, game: InstanceGameDto) -> Result<String> {
     let new_instance = NewInstanceDto {
         name: pack.name.clone(),
-        game_version: pack.versions.minecraft.clone(),
-        mod_loader,
-        loader_version,
+        game_version: game.game_version,
+        mod_loader: game.mod_loader,
+        loader_version: game.loader_version,
         icon_path: None,
         skip_install_instance: None,
         pack_info: Some(PackInfoDto {
@@ -75,10 +79,13 @@ fn create_instance(host: &dyn Host, pack: &PackwizPack) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use aether_core_plugin_api::v0::ImportSourceDto;
+    use aether_core_plugin_api::v0::{ImportSourceDto, LoaderVersionPreferenceDto, ModLoaderDto};
 
     use super::*;
-    use crate::host::fake::{FakeHost, INSTANCE, PLUGIN, exit};
+    use crate::{
+        host::fake::{FakeHost, INSTANCE, PLUGIN, exit},
+        update::update,
+    };
 
     const URL: &str = "https://a.b/pack.toml";
     const FILE: &str = "/mnt/d/Мои паки/pack.toml";
@@ -161,15 +168,17 @@ neoforge = "20.4.237"
     }
 
     #[test]
-    fn should_keep_the_settings_when_the_installer_failed() {
+    fn should_let_the_user_finish_the_installation_when_the_installer_failed() {
         let mut host = FakeHost::default();
         host.put_on_web(URL, PACK);
         host.installer = Box::new(|_, _| Ok(exit(1)));
-
         assert!(import(&host, &url()).is_err());
 
-        // The user can update the instance later.
-        assert!(PackwizSettings::load(&host, INSTANCE).is_ok());
+        host.installer = Box::new(|_, _| Ok(exit(0)));
+        let game = PackwizPack::read(&host, &PackLocation::Url(URL.to_owned()))
+            .and_then(|pack| pack.game())
+            .unwrap();
+        assert!(update(&host, INSTANCE, &game).is_ok());
     }
 
     #[test]

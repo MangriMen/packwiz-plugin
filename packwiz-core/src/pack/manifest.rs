@@ -2,10 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use aether_core_plugin_api::v0::ModLoaderDto;
+use aether_core_plugin_api::v0::{InstanceGameDto, LoaderVersionPreferenceDto, ModLoaderDto};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
-use crate::{Result, parse};
+use crate::{Result, host::Host, parse};
+
+use super::PackLocation;
 
 #[derive(Debug, Deserialize)]
 pub struct PackwizPack {
@@ -14,7 +17,10 @@ pub struct PackwizPack {
     pub version: Option<String>,
     #[expect(dead_code, reason = "see `PackIndex`")]
     index: PackIndex,
-    pub versions: PackVersions,
+    versions: PackVersions,
+    /// Of the file this was read from, in hex.
+    #[serde(skip)]
+    pub sha256: String,
 }
 
 /// Only `packwiz-installer` uses it. It is read here so that a pack the installer cannot install
@@ -29,8 +35,8 @@ struct PackIndex {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct PackVersions {
-    pub minecraft: String,
+struct PackVersions {
+    minecraft: String,
     /// Every other component, by the name packwiz gives it.
     #[serde(flatten)]
     components: BTreeMap<String, String>,
@@ -44,17 +50,43 @@ const MOD_LOADERS: [(&str, ModLoaderDto); 4] = [
 ];
 
 impl PackwizPack {
-    pub fn from_toml(bytes: &[u8]) -> Result<Self> {
-        parse::toml("pack.toml", bytes)
+    pub fn read(host: &dyn Host, location: &PackLocation) -> Result<Self> {
+        Self::from_toml(&location.read(host)?)
+    }
+
+    fn from_toml(bytes: &[u8]) -> Result<Self> {
+        let pack: Self = parse::toml("pack.toml", bytes)?;
+
+        Ok(Self {
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+            ..pack
+        })
+    }
+
+    /// The game the mods of the pack are for.
+    ///
+    /// A pack of a loader not known here is an error: without it the instance would start with
+    /// none of its mods.
+    pub fn game(&self) -> Result<InstanceGameDto> {
+        let (mod_loader, loader_version) = match self.versions.mod_loader()? {
+            Some((loader, version)) => (
+                loader,
+                Some(LoaderVersionPreferenceDto::Exact(version.to_owned())),
+            ),
+            None => (ModLoaderDto::Vanilla, None),
+        };
+
+        Ok(InstanceGameDto {
+            game_version: self.versions.minecraft.clone(),
+            mod_loader,
+            loader_version,
+        })
     }
 }
 
 impl PackVersions {
     /// The mod loader of the pack and its version, `None` for a vanilla pack.
-    ///
-    /// A pack of a loader not known here is an error: created without it, the instance would
-    /// start with none of its mods.
-    pub fn mod_loader(&self) -> Result<Option<(ModLoaderDto, &str)>> {
+    fn mod_loader(&self) -> Result<Option<(ModLoaderDto, &str)>> {
         for (name, loader) in MOD_LOADERS {
             if let Some(version) = self.components.get(name) {
                 return Ok(Some((loader, version)));
@@ -108,6 +140,28 @@ minecraft = "1.20.4"
         assert_eq!(pack.name, "Test");
         assert_eq!(pack.version.as_deref(), Some("1.2.3"));
         assert_eq!(pack.versions.minecraft, "1.20.4");
+        // `sha256sum` of the same text.
+        assert_eq!(
+            pack.sha256,
+            "b36779ae4ec47196fd295de02a7d9dde9217b9ede0f326b82db380d4597d8388"
+        );
+    }
+
+    #[test]
+    fn should_name_the_exact_game() {
+        let game = pack("fabric = \"0.16.0\"").game().unwrap();
+        assert_eq!(game.game_version, "1.20.4");
+        assert_eq!(game.mod_loader, ModLoaderDto::Fabric);
+        assert!(matches!(
+            game.loader_version,
+            Some(LoaderVersionPreferenceDto::Exact(version)) if version == "0.16.0"
+        ));
+
+        let vanilla = pack("").game().unwrap();
+        assert_eq!(vanilla.mod_loader, ModLoaderDto::Vanilla);
+        assert!(vanilla.loader_version.is_none());
+
+        assert!(pack("liteloader = \"1.0\"").game().is_err());
     }
 
     #[test]

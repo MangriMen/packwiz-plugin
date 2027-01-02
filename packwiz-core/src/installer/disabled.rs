@@ -18,8 +18,6 @@ pub struct DisabledContents<'a> {
     host: &'a dyn Host,
     instance_id: &'a str,
     paths: Vec<String>,
-    /// From before the update: the installer overwrites its record, and with it the old names.
-    installed: InstalledFiles,
 }
 
 impl<'a> DisabledContents<'a> {
@@ -35,8 +33,6 @@ impl<'a> DisabledContents<'a> {
             return Ok(None);
         }
 
-        let installed = InstalledFiles::load(host, instance_id);
-
         if let Err(e) = host.enable_contents(instance_id, paths.clone()) {
             // Some of them may be enabled by now.
             if let Err(e) = disable_contents(host, instance_id, paths) {
@@ -49,13 +45,17 @@ impl<'a> DisabledContents<'a> {
             host,
             instance_id,
             paths,
-            installed,
         }))
     }
 
-    pub fn disable(self, pack_path: &str) -> Result<()> {
-        let pack = PackLocation::from_pack_path(pack_path);
-        let installed = InstalledFiles::load(self.host, self.instance_id);
+    /// `before` and `after` are the installer's records from the two sides of the update, which
+    /// give a file's old name and its new one.
+    pub fn disable(
+        self,
+        pack: &PackLocation,
+        before: &InstalledFiles,
+        after: &InstalledFiles,
+    ) -> Result<()> {
         // Without the list the contents are disabled under the names that are known.
         let present: HashSet<String> = list_contents(self.host, self.instance_id)
             .inspect_err(|e| self.host.warn(&e.to_string()))
@@ -68,10 +68,9 @@ impl<'a> DisabledContents<'a> {
             .paths
             .iter()
             .flat_map(|path| {
-                self.installed
-                    .paths_after_update(path, &installed, &present, |entry| {
-                        location_in_pack(self.host, &pack, entry)
-                    })
+                before.paths_after_update(path, after, &present, |entry| {
+                    location_in_pack(self.host, pack, entry)
+                })
             })
             .collect();
 

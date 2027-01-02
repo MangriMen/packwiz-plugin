@@ -2,10 +2,12 @@
 
 use std::{cell::RefCell, collections::BTreeMap};
 
-use aether_core_plugin_api::v0::{CommandDto, NewInstanceDto, OutputDto};
+use aether_core_plugin_api::v0::{
+    CommandDto, HostError, NewInstanceDto, OutputDto, PluginFailureDto,
+};
 
 use crate::{
-    Result,
+    Error, Result,
     host::{Content, Host, LogLevel},
 };
 
@@ -14,6 +16,8 @@ pub const INSTANCE: &str = "one";
 pub const PLUGIN: &str = "packwiz-under-test";
 /// Where the plugin keeps its settings in the instance.
 pub const SETTINGS: &str = ".metadata/plugins/packwiz-under-test/packwiz.toml";
+/// Where the installer keeps its record.
+pub const RECORD: &str = ".metadata/plugins/packwiz-under-test/packwiz.json";
 
 type Files = RefCell<BTreeMap<String, Vec<u8>>>;
 type Installer = dyn Fn(&FakeHost, &CommandDto) -> Result<OutputDto>;
@@ -100,10 +104,20 @@ fn put(files: &Files, path: &str, bytes: impl AsRef<[u8]>) {
 
 fn get(files: &Files, path: &str) -> Result<Vec<u8>> {
     let files = files.borrow();
-    files
-        .get(path)
-        .cloned()
-        .ok_or_else(|| format!("there is no {path}").into())
+    files.get(path).cloned().ok_or_else(|| {
+        host_error(HostError::NotFound {
+            message: format!("there is no {path}"),
+        })
+    })
+}
+
+/// The error of a host function, as the plugin crate passes it on.
+pub fn host_error(error: HostError) -> Error {
+    Error(PluginFailureDto {
+        message: error.to_string(),
+        host: Some(error),
+        files_changed: false,
+    })
 }
 
 /// For a change of nothing the launcher would take its lock in vain.

@@ -4,7 +4,9 @@ mod launcher;
 
 use aether_core_plugin_pdk::{
     Wire,
-    api::v0::{PluginImportInstanceDto, PluginInternalEventDto, UpdateInstanceParamsDto},
+    api::v0::{
+        PackReportDto, PluginImportInstanceDto, PluginInternalEventDto, UpdateInstanceParamsDto,
+    },
 };
 use extism_pdk::{FnResult, plugin_fn};
 use packwiz_core::Host;
@@ -29,15 +31,19 @@ pub fn import(Wire(params): Wire<PluginImportInstanceDto>) -> FnResult<()> {
 }
 
 #[plugin_fn]
-pub fn update(Wire(params): Wire<UpdateInstanceParamsDto>) -> FnResult<()> {
-    Ok(packwiz_core::update(&Launcher, &params.instance_id).map_err(failure)?)
+pub fn update(Wire(params): Wire<UpdateInstanceParamsDto>) -> FnResult<Wire<PackReportDto>> {
+    let report = packwiz_core::update(&Launcher, &params.instance_id, &params.game);
+    Ok(Wire(report.map_err(failure)?))
 }
 
 #[plugin_fn]
-pub fn handle_event(Wire(event): Wire<PluginInternalEventDto>) -> FnResult<()> {
-    if let PluginInternalEventDto::BeforeInstanceLaunch { instance_id } = event {
-        packwiz_core::update_before_launch(&Launcher, &instance_id).map_err(failure)?;
-    }
+pub fn handle_event(
+    Wire(event): Wire<PluginInternalEventDto>,
+) -> FnResult<Wire<Option<PackReportDto>>> {
+    let PluginInternalEventDto::BeforeInstanceLaunch { instance_id, game } = event else {
+        return Ok(Wire(None));
+    };
 
-    Ok(())
+    let report = packwiz_core::update_before_launch(&Launcher, &instance_id, &game);
+    Ok(Wire(report.map_err(failure)?))
 }

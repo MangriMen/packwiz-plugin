@@ -7,7 +7,7 @@ members = ["aether-plugin-build", "packwiz", "packwiz-core", "xtask"]
 # `aether_core_plugin_pdk::api`. To build against a local checkout of the launcher instead, swap the
 # `git = …` of both for `path = "../aether/packages/<name>"`: the SDK and the API must come from the
 # same place.
-aether-core-plugin-pdk = { git = "https://github.com/MangriMen/aether.git", version = "0.2.0" }
+aether-core-plugin-pdk = { git = "https://github.com/MangriMen/aether.git", version = "0.3.0" }
 # The API without the SDK.
 aether-core-plugin-api = { git = "https://github.com/MangriMen/aether.git" }
 

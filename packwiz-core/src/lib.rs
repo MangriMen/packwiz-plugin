@@ -8,6 +8,7 @@ mod import;
 mod installer;
 mod pack;
 mod parse;
+mod plugin_folder;
 mod settings;
 mod update;
 
