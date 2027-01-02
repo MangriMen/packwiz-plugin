@@ -140,17 +140,25 @@ impl<'a> PackUpdate<'a> {
         })
     }
 
-    /// Make up for a pack that changed between the plugin and the installer. When it brought a new
-    /// optional file, the installer did not find that one in the record and took them all.
-    fn catch_up(&mut self) -> Result<()> {
-        // First of all, so that the choice outlives a failure of the rest.
-        let mut record = self.installed.clone();
-        record.restore_choices(&self.choices);
-        if record != self.installed {
-            record.save(self.host, self.instance_id)?;
-            self.installed = record;
+    /// The record the installer left. When it got another pack than the plugin, and that one
+    /// brought a new optional file, it did not find the file in the record and took them all.
+    /// That must not pass for the choice of the user, whatever fails after this.
+    fn load_installed(&self) -> Result<InstalledFiles> {
+        let left = InstalledFiles::load(self.host, self.instance_id)?;
+        if left.is_of(&self.pack) {
+            return Ok(left);
         }
 
+        let mut record = left.clone();
+        record.restore_choices(&self.choices);
+        if record != left {
+            record.save(self.host, self.instance_id)?;
+        }
+        Ok(record)
+    }
+
+    /// Make up for a pack that changed between the plugin and the installer.
+    fn catch_up(&mut self) -> Result<()> {
         self.pack = PackwizPack::read(self.host, &self.location)?;
         self.read_optional()?;
 
@@ -238,7 +246,7 @@ impl<'a> PackUpdate<'a> {
             }
         }
 
-        let after = InstalledFiles::load(host, instance_id);
+        let after = self.load_installed();
         // Also after a failed update: what the user disabled must not come back on because of it.
         let restored = disabled.map_or(Ok(()), |contents| {
             // Without the record a file that changed its name cannot be followed.
@@ -922,13 +930,10 @@ mod tests {
         assert_eq!(taken(&host, LIGHT), false);
 
         // When that fails, the choice is not lost, and what nobody chose does not become one.
-        let after_first_run: [fn(&FakeHost); 2] = [
-            |host| {
-                host.web.borrow_mut().remove(PACK_URL);
-            },
-            |_| {},
-        ];
-        for then in after_first_run {
+        let unreachable: fn(&FakeHost) = |host| {
+            host.web.borrow_mut().remove(PACK_URL);
+        };
+        for (then, changes_twice) in [(unreachable, false), (|_| {}, false), (|_| {}, true)] {
             let mut host = FakeHost::with_instance();
             declined(&host);
             host.installer = Box::new(move |host, _| {
@@ -936,6 +941,10 @@ mod tests {
                     host.publish(&with_options("2"));
                     take_all(host);
                     then(host);
+                    Ok(exit(0))
+                } else if changes_twice {
+                    host.publish(&with_options("3"));
+                    take_all(host);
                     Ok(exit(0))
                 } else {
                     Err(host_error(HostError::CommandNotApproved {

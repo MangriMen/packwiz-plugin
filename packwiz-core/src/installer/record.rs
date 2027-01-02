@@ -156,10 +156,16 @@ impl InstalledFiles {
                     location: file.location.take(),
                     ..InstalledFile::default()
                 };
-                self.pack_hash = None;
-                self.index_hash = None;
+                self.forget_pack();
             }
         }
+    }
+
+    /// Make the installer go through every file again. In a pack that did not change it only looks
+    /// for missing ones.
+    fn forget_pack(&mut self) {
+        self.pack_hash = None;
+        self.index_hash = None;
     }
 
     fn set_choice(&mut self, id: &str, take: bool) {
@@ -168,11 +174,9 @@ impl InstalledFiles {
         };
 
         file.option_value = Some(take);
-        // In a pack that did not change the installer looks for missing files, not for ones to
-        // delete.
-        if !take && file.location.is_some() {
-            self.pack_hash = None;
-            self.index_hash = None;
+        let has_to_be_deleted = !take && file.location.is_some();
+        if has_to_be_deleted {
+            self.forget_pack();
         }
     }
 
@@ -188,6 +192,9 @@ impl InstalledFiles {
             .is_some_and(|old| present.contains(old));
         if !has_old_file {
             file.location = Some(location.to_owned());
+            // It is not the version in the record, which the pack may yet go back to.
+            file.hash = None;
+            self.forget_pack();
         }
     }
 
@@ -471,6 +478,15 @@ mod tests {
         files.note_left(LIB, NEW, &present(&[NEW]));
         assert_eq!(files.location_of(LIB), Some(NEW));
         assert!(files.choices().is_empty());
+
+        // The pack may go back to the version in the record, and that is not the one left.
+        let hash = index_file(LIB, "00").hash;
+        let mut files = record(&[(LIB, OLD)]);
+        files.pack_hash = Some(hash.clone());
+        files.files.get_mut(LIB).unwrap().hash = Some(hash);
+        files.note_left(LIB, NEW, &present(&[NEW]));
+        assert!(!files.has_required(&index_file(LIB, "00")));
+        assert_eq!(files.pack_hash, None);
     }
 
     #[test]
