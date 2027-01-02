@@ -130,6 +130,7 @@ fn error(error: pdk::Error) -> Error {
     Error(PluginFailureDto {
         message: error.to_string(),
         host: error.host_error().cloned(),
+        files_changed: false,
     })
 }
 

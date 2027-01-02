@@ -11,4 +11,5 @@ publish = false
 aether-core-plugin-api = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 toml = "1.1"

@@ -58,6 +58,8 @@ pub fn new(package: &Package, wasm_file: &str, id: Option<String>) -> Result<Plu
             allowed_hosts: metadata.allowed_hosts,
             // The launcher ignores it: the user gives folders to a plugin.
             allowed_paths: Vec::new(),
+            // No launcher knows any yet, and one it does not know keeps the plugin disabled.
+            permissions: Vec::new(),
         },
         load: LoadConfigDto::Extism {
             file: wasm_file.into(),
@@ -123,7 +125,11 @@ mod tests {
                     "authors": ["Somebody"],
                     "license": "MIT",
                 },
-                "runtime": { "allowedHosts": ["example.com"], "allowedPaths": [] },
+                "runtime": {
+                    "allowedHosts": ["example.com"],
+                    "allowedPaths": [],
+                    "permissions": [],
+                },
                 "load": { "type": "extism", "file": "my-plugin.wasm", "memoryLimit": null },
                 "api": { "version": ">=0.5.0, <0.7.0", "hostFunctions": ["log"] },
             })

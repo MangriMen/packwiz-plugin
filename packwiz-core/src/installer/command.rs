@@ -4,6 +4,8 @@ use aether_core_plugin_api::v0::{CommandDto, OutputDto};
 
 use crate::{Result, ResultExt, host::Host};
 
+use super::record::record_path;
+
 const JAVA_VERSION: u32 = 8;
 
 /// A jar the plugin runs, pinned to a release and to its digest.
@@ -66,6 +68,8 @@ pub fn command(host: &dyn Host, instance_id: &str, pack_path: &str) -> Result<Co
             "--bootstrap-no-update".to_owned(),
             "--bootstrap-main-jar".to_owned(),
             format!("#{installer}"),
+            "--meta-file".to_owned(),
+            record_path(host, instance_id)?,
             pack_path.to_owned(),
         ],
         current_dir: Some(format!("#{instance_dir}")),
@@ -104,7 +108,7 @@ pub fn succeeded(output: &OutputDto) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::fake::{FakeHost, INSTANCE, exit};
+    use crate::host::fake::{FakeHost, INSTANCE, RECORD, exit};
 
     #[test]
     fn should_run_the_cached_jars_in_the_instance() {
@@ -119,6 +123,8 @@ mod tests {
                 "--bootstrap-no-update",
                 "--bootstrap-main-jar",
                 &format!("#/cache/{}", INSTALLER.sha256),
+                "--meta-file",
+                RECORD,
                 "https://a.b/pack.toml",
             ]
         );

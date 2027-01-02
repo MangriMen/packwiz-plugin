@@ -5,10 +5,30 @@ Imports and updates [packwiz](https://packwiz.infra.link) modpacks in the
 of a `pack.toml`; the updater runs `packwiz-installer` (through its bootstrap jar, pinned by
 sha256) in the instance, before every launch when the instance's settings ask for it.
 
+When the pack moves to another Minecraft version or another mod loader, a launch does not update
+it: the launcher offers the update, and moves the instance to the new game once the mods are in.
+The same goes for an instance whose Minecraft version or mod loader you changed yourself: an update
+takes it back to the game of the pack.
+
+## Instances of an older plugin
+
+What the installer put into an instance is recorded in `packwiz.json`. The plugins for API `0.5`
+left that file in the folder of the instance, which Aether no longer opens to plugins. Such an
+instance is not updated until you move the file:
+
+1. Open the folder of the instance.
+2. Move `packwiz.json` from it to `.metadata/plugins/packwiz/`, next to `packwiz.toml`.
+3. Update the pack.
+
+Without the record the installer would take the update for a new installation, and leave the old
+version of every mod next to the new one. If there is no `packwiz.json` in the folder of the
+instance, the pack was never fully installed: import it again. Do the same when the plugin says that
+it failed to parse the file.
+
 ## Plugin API
 
-Built for plugin API `0.5` and ready for `0.6`, with `aether-core-plugin-pdk`, which re-exports
-the API as `aether_core_plugin_pdk::api`. The API is described in the launcher's
+Built for plugin API `0.6` with `aether-core-plugin-pdk`, which re-exports the API as
+`aether_core_plugin_pdk::api`. The API is described in the launcher's
 [`packages/aether-core-plugin-api/README.md`](https://github.com/MangriMen/aether/blob/main/packages/aether-core-plugin-api/README.md).
 
 `[package.metadata.aether-plugin]` of `packwiz/Cargo.toml` holds what goes into the manifest:

@@ -15,6 +15,18 @@ impl From<String> for Error {
         Self(PluginFailureDto {
             message,
             host: None,
+            files_changed: false,
+        })
+    }
+}
+
+impl Error {
+    /// The same error of an update that may have left the instance with files that cannot be
+    /// played with the game it runs. The launcher does not start it until an update succeeds.
+    pub fn with_files_changed(self) -> Self {
+        Self(PluginFailureDto {
+            files_changed: true,
+            ..self.0
         })
     }
 }
@@ -61,6 +73,7 @@ mod tests {
         let result: Result<()> = Err(Error(PluginFailureDto {
             message: host.to_string(),
             host: Some(host.clone()),
+            files_changed: false,
         }));
 
         let Error(failure) = result.context("reading").context("updating").unwrap_err();

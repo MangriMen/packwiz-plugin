@@ -1,9 +1,8 @@
-//! The plugin's settings of an instance, `packwiz.toml` in its folder there. They are read and
-//! written through the host, which does not promise the plugin a mounted instance directory.
+//! The plugin's settings of an instance, `packwiz.toml` in its folder there.
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Result, ResultExt, host::Host, parse};
+use crate::{Result, ResultExt, host::Host, parse, plugin_folder::plugin_folder};
 
 const FILE_NAME: &str = "packwiz.toml";
 
@@ -36,24 +35,8 @@ impl PackwizSettings {
     }
 }
 
-/// The host takes the paths of instance files from the folder of the instance, but names the
-/// plugin's own folder only by its full plugin-side path. The path is computed, as the id of the
-/// plugin and the layout of `.metadata` are the launcher's to change.
 fn relative_path(host: &dyn Host, instance_id: &str) -> Result<String> {
-    let instance_dir = host.instance_dir(instance_id)?;
-    let plugin_dir = host.instance_plugin_dir(instance_id)?;
-
-    // The `/` is stripped on its own: without it an instance `a` would look like a prefix of an
-    // instance `ab`, and the relative path would silently point elsewhere.
-    let relative = plugin_dir
-        .strip_prefix(instance_dir.as_str())
-        .and_then(|rest| rest.strip_prefix('/'))
-        .filter(|rest| !rest.is_empty())
-        .ok_or_else(|| {
-            format!("Plugin directory {plugin_dir} is not inside instance directory {instance_dir}")
-        })?;
-
-    Ok(format!("{relative}/{FILE_NAME}"))
+    Ok(format!("{}/{FILE_NAME}", plugin_folder(host, instance_id)?))
 }
 
 #[cfg(test)]
@@ -103,22 +86,6 @@ mod tests {
             assert!(
                 broken.starts_with("Failed to parse packwiz.toml: "),
                 "{broken}"
-            );
-        }
-    }
-
-    #[test]
-    fn should_refuse_a_plugin_folder_outside_the_instance() {
-        for dir in ["/instances/one-more/plugin", "/instances/one", "/plugin"] {
-            let host = FakeHost {
-                plugin_dir: dir.to_owned(),
-                ..FakeHost::default()
-            };
-
-            let error = relative_path(&host, INSTANCE).unwrap_err().to_string();
-            assert!(
-                error.contains("is not inside instance directory"),
-                "{error}"
             );
         }
     }
