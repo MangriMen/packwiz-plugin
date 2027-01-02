@@ -8,6 +8,7 @@ use crate::{
     Result,
     host::{Host, LogLevel},
     installer::InstalledFiles,
+    optional::OptionalFiles,
     pack::{PackLocation, PackwizPack},
     settings::PackwizSettings,
     update::{PackUpdate, is_another_game},
@@ -16,10 +17,16 @@ use crate::{
 /// The importer and the updater in `capabilities.json`.
 const CAPABILITY_ID: &str = "packwiz";
 
-pub fn import(host: &dyn Host, params: &PluginImportInstanceDto) -> Result<()> {
-    if params.importer_id != CAPABILITY_ID {
-        return Err(format!("Unsupported importer: {}", params.importer_id).into());
+pub fn check_importer(importer_id: &str) -> Result<()> {
+    if importer_id == CAPABILITY_ID {
+        Ok(())
+    } else {
+        Err(format!("Unsupported importer: {importer_id}").into())
     }
+}
+
+pub fn import(host: &dyn Host, params: &PluginImportInstanceDto) -> Result<()> {
+    check_importer(&params.importer_id)?;
 
     let location = PackLocation::from(&params.source);
     let pack = PackwizPack::read(host, &location)?;
@@ -27,6 +34,8 @@ pub fn import(host: &dyn Host, params: &PluginImportInstanceDto) -> Result<()> {
     host.log(LogLevel::Trace, &format!("Pack: {pack:?}"));
 
     let game = pack.game()?;
+    // Before there is an instance, which would stay behind when the pack cannot be read.
+    let optional = OptionalFiles::read(host, &location, &pack, &InstalledFiles::default())?;
     let instance_id = create_instance(host, &pack, game.clone())?;
     host.debug(&format!("Instance created: {instance_id}"));
 
@@ -40,12 +49,15 @@ pub fn import(host: &dyn Host, params: &PluginImportInstanceDto) -> Result<()> {
     settings.save(host, &instance_id)?;
     host.debug(&format!("Pack settings saved: {settings:?}"));
 
+    let choices = params.optional_files.clone().unwrap_or_default();
     let report = PackUpdate {
         host,
         instance_id: &instance_id,
         location,
         pack,
         installed,
+        choices: choices.into_iter().collect(),
+        optional: Some(optional),
     }
     .install(&game)?;
 
@@ -89,48 +101,50 @@ fn create_instance(host: &dyn Host, pack: &PackwizPack, game: InstanceGameDto) -
 
 #[cfg(test)]
 mod tests {
-    use aether_core_plugin_api::v0::{ImportSourceDto, LoaderVersionPreferenceDto, ModLoaderDto};
+    use aether_core_plugin_api::v0::{
+        ImportSourceDto, LoaderVersionPreferenceDto, ModLoaderDto, UpdateInstanceParamsDto,
+    };
 
     use super::*;
     use crate::{
-        host::fake::{FakeHost, INSTANCE, PLUGIN, exit},
+        host::fake::{
+            FakeHost, FakePack, INSTANCE, PACK_URL, PLUGIN, RECORD, exit, network_error, optional,
+        },
         update::update,
     };
 
-    const URL: &str = "https://a.b/pack.toml";
     const FILE: &str = "/mnt/d/Мои паки/pack.toml";
 
-    const PACK: &str = r#"
-name = "Test"
-version = "1.2.3"
-
-[index]
-file = "index.toml"
-hash-format = "sha256"
-hash = "00"
-
-[versions]
-minecraft = "1.20.4"
-neoforge = "20.4.237"
-"#;
+    fn pack() -> FakePack {
+        FakePack {
+            version: "1.2.3",
+            minecraft: "1.20.4",
+            loader: "neoforge = \"20.4.237\"",
+            files: vec![
+                ("mods/map.pw.toml", optional("Map", "map.jar", true)),
+                ("mods/light.pw.toml", optional("Light", "light.jar", true)),
+            ],
+        }
+    }
 
     fn params(source: ImportSourceDto) -> PluginImportInstanceDto {
         PluginImportInstanceDto {
             importer_id: "packwiz".to_owned(),
             source,
+            optional_files: None,
         }
     }
 
     fn url() -> PluginImportInstanceDto {
         params(ImportSourceDto::Url {
-            url: URL.to_owned(),
+            url: PACK_URL.to_owned(),
         })
     }
 
     #[test]
     fn should_create_the_instance_of_the_pack() {
         let host = FakeHost::default();
-        host.put_on_web(URL, PACK);
+        host.publish(&pack());
 
         import(&host, &url()).unwrap();
 
@@ -157,10 +171,13 @@ neoforge = "20.4.237"
             path: FILE.to_owned(),
         });
 
-        for (params, source) in [(url(), URL), (file, FILE)] {
+        for (params, source) in [(url(), PACK_URL), (file, FILE)] {
             let host = FakeHost::default();
-            host.put_on_web(URL, PACK);
-            host.put_on_disk(FILE, PACK);
+            host.publish(&pack());
+            for (url, body) in host.web.borrow().iter() {
+                let path = url.replace("https://a.b", "/mnt/d/Мои паки");
+                host.put_on_disk(&path, body);
+            }
 
             import(&host, &params).unwrap();
 
@@ -178,26 +195,59 @@ neoforge = "20.4.237"
     }
 
     #[test]
+    fn should_give_the_choice_of_the_user_to_the_installer() {
+        let mut host = FakeHost::default();
+        host.publish(&pack());
+        host.installer = Box::new(|host, _| {
+            let files = &host.record()["cachedFiles"];
+            assert_eq!(files["mods/map.pw.toml"]["optionValue"], false);
+            assert_eq!(files["mods/light.pw.toml"]["optionValue"], true);
+            host.finish(PACK_URL);
+            Ok(exit(0))
+        });
+        let chosen = [("mods/map.pw.toml".to_owned(), false)];
+
+        import(
+            &host,
+            &PluginImportInstanceDto {
+                optional_files: Some(chosen.into()),
+                ..url()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(host.commands.borrow().len(), 1);
+    }
+
+    #[test]
     fn should_let_the_user_finish_the_installation_when_the_installer_failed() {
         let mut host = FakeHost::default();
-        host.put_on_web(URL, PACK);
+        host.publish(&pack());
         host.installer = Box::new(|_, _| Ok(exit(1)));
         assert!(import(&host, &url()).is_err());
 
-        host.installer = Box::new(|_, _| Ok(exit(0)));
-        let game = PackwizPack::read(&host, &PackLocation::Url(URL.to_owned()))
+        host.installer = FakeHost::default().installer;
+        let game = PackwizPack::read(&host, &PackLocation::from_pack_path(PACK_URL))
             .and_then(|pack| pack.game())
             .unwrap();
-        assert!(update(&host, INSTANCE, &game).is_ok());
+        let params = UpdateInstanceParamsDto {
+            instance_id: INSTANCE.to_owned(),
+            game,
+            optional_files: None,
+        };
+        assert!(update(&host, &params).is_ok());
     }
 
     #[test]
     fn should_fail_when_the_pack_moved_to_another_game_meanwhile() {
         let mut host = FakeHost::default();
-        host.put_on_web(URL, PACK);
+        host.publish(&pack());
         host.installer = Box::new(|host, _| {
-            host.put_on_web(URL, PACK.replace("1.20.4", "1.21.1"));
-            host.record_pack(URL, "{}");
+            host.publish(&FakePack {
+                minecraft: "1.21.1",
+                ..pack()
+            });
+            host.finish(PACK_URL);
             Ok(exit(0))
         });
 
@@ -212,31 +262,41 @@ neoforge = "20.4.237"
             importer_id: "other".to_owned(),
             ..url()
         };
+        let pack = pack().toml();
 
         for (params, pack, message) in [
-            (
-                other_importer,
-                PACK.to_owned(),
-                "Unsupported importer: other",
-            ),
+            (other_importer, pack.clone(), "Unsupported importer: other"),
             (
                 url(),
-                PACK.replace("neoforge", "liteloader"),
+                pack.replace("neoforge", "liteloader"),
                 "Unsupported mod loader: liteloader 20.4.237",
             ),
             (
                 url(),
-                PACK.replace("name = \"Test\"", ""),
+                pack.replace("name = \"Test\"", ""),
                 "missing field `name`",
             ),
         ] {
             let host = FakeHost::default();
-            host.put_on_web(URL, pack);
+            host.put_on_web(PACK_URL, pack);
 
             let error = import(&host, &params).unwrap_err().to_string();
 
             assert!(error.contains(message), "{error}");
             assert!(host.created.borrow().is_empty());
         }
+    }
+
+    #[test]
+    fn should_create_nothing_when_a_file_of_the_pack_cannot_be_read() {
+        let mut host = FakeHost::default();
+        host.publish(&pack());
+        host.fails = Box::new(|url, _| url.ends_with("light.pw.toml").then(network_error));
+
+        let error = import(&host, &url()).unwrap_err().to_string();
+
+        assert!(error.contains("light.pw.toml"), "{error}");
+        assert!(host.created.borrow().is_empty());
+        assert!(!host.files.borrow().contains_key(RECORD));
     }
 }

@@ -4,34 +4,39 @@ use std::collections::BTreeMap;
 
 use aether_core_plugin_api::v0::{InstanceGameDto, LoaderVersionPreferenceDto, ModLoaderDto};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 use crate::{Result, host::Host, parse};
 
-use super::PackLocation;
+use super::{FileHash, PackLocation};
 
 #[derive(Debug, Deserialize)]
 pub struct PackwizPack {
     pub name: String,
     /// Optional in the format: packwiz leaves it out when the author gave none.
     pub version: Option<String>,
-    #[expect(dead_code, reason = "see `PackIndex`")]
-    index: PackIndex,
+    pub index: IndexReference,
     versions: PackVersions,
-    /// Of the file this was read from, in hex.
+    /// Of the file this was read from, always sha256.
     #[serde(skip)]
-    pub sha256: String,
+    pub hash: FileHash,
 }
 
-/// Only `packwiz-installer` uses it. It is read here so that a pack the installer cannot install
-/// is refused before an instance is created for it.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-#[expect(dead_code, reason = "only has to be there")]
-struct PackIndex {
-    file: String,
+pub struct IndexReference {
+    /// Its path from the folder of the pack.
+    pub file: String,
     hash_format: String,
     hash: String,
+}
+
+impl IndexReference {
+    pub fn hash(&self) -> FileHash {
+        FileHash {
+            format: self.hash_format.clone(),
+            value: self.hash.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -58,7 +63,7 @@ impl PackwizPack {
         let pack: Self = parse::toml("pack.toml", bytes)?;
 
         Ok(Self {
-            sha256: format!("{:x}", Sha256::digest(bytes)),
+            hash: FileHash::sha256(bytes),
             ..pack
         })
     }
@@ -142,7 +147,7 @@ minecraft = "1.20.4"
         assert_eq!(pack.versions.minecraft, "1.20.4");
         // `sha256sum` of the same text.
         assert_eq!(
-            pack.sha256,
+            pack.hash.value,
             "b36779ae4ec47196fd295de02a7d9dde9217b9ede0f326b82db380d4597d8388"
         );
     }

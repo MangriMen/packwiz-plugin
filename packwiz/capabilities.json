@@ -9,7 +9,8 @@
         "toml"
       ],
       "pickFolder": true,
-      "handler": "import"
+      "handler": "import",
+      "listOptionalFiles": "list_optional_files"
     }
   ],
   "updaters": [
@@ -17,7 +18,8 @@
       "id": "packwiz",
       "name": "Packwiz",
       "description": "Update instances from packwiz modpacks",
-      "handler": "update"
+      "handler": "update",
+      "listOptionalFiles": "list_optional_files"
     }
   ]
 }

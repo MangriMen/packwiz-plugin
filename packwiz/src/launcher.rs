@@ -7,12 +7,15 @@ use aether_core_plugin_pdk::{
     self as pdk,
     api::v0::{
         ChangeContentsParamsDto, CommandDto, DownloadToCacheParamsDto, FileHashDto, HttpRequestDto,
-        NewInstanceDto, OutputDto, PluginFailureDto, ReadInstanceFileParamsDto,
+        HttpResponseDto, NewInstanceDto, OutputDto, PluginFailureDto, ReadInstanceFileParamsDto,
         WriteInstanceFileParamsDto,
     },
     host,
 };
-use packwiz_core::{Content, Error, Host, LogLevel, Result};
+use packwiz_core::{Content, Error, Host, HttpAnswer, LogLevel, Result};
+
+/// The launcher keeps its downloads in `/cache` too, so the plugin's files are in a folder apart.
+const CACHE: &str = "/cache/pack-files";
 
 pub struct Launcher;
 
@@ -25,13 +28,24 @@ impl Host for Launcher {
         pdk::plugin_id().map_err(error)
     }
 
-    fn http_get(&self, url: &str) -> Result<(u16, Vec<u8>)> {
-        host::http_get(HttpRequestDto {
-            url: url.to_owned(),
-            headers: HashMap::new(),
-        })
-        .map(|response| (response.status, response.body))
-        .map_err(error)
+    fn http_get(&self, url: &str) -> Result<HttpAnswer> {
+        answer(host::http_get(get(url)))
+    }
+
+    fn http_get_many(&self, urls: &[String]) -> Result<Vec<Result<HttpAnswer>>> {
+        host::http_get_many(urls.iter().map(|url| get(url)).collect())
+            .map(|responses| responses.into_iter().map(answer).collect())
+            .map_err(error)
+    }
+
+    fn read_cache(&self, name: &str) -> Option<Vec<u8>> {
+        std::fs::read(format!("{CACHE}/{name}")).ok()
+    }
+
+    fn write_cache(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        std::fs::create_dir_all(CACHE)
+            .and_then(|()| std::fs::write(format!("{CACHE}/{name}"), bytes))
+            .map_err(|e| e.to_string().into())
     }
 
     /// The launcher mounts the folders the user granted, so these are read directly.
@@ -119,6 +133,19 @@ impl Host for Launcher {
     }
 }
 
+fn get(url: &str) -> HttpRequestDto {
+    HttpRequestDto {
+        url: url.to_owned(),
+        headers: HashMap::new(),
+    }
+}
+
+fn answer(response: pdk::Result<HttpResponseDto>) -> Result<HttpAnswer> {
+    response
+        .map(|HttpResponseDto { status, body, .. }| HttpAnswer { status, body })
+        .map_err(error)
+}
+
 fn contents(instance_id: &str, paths: Vec<String>) -> ChangeContentsParamsDto {
     ChangeContentsParamsDto {
         instance_id: instance_id.to_owned(),
@@ -131,6 +158,7 @@ fn error(error: pdk::Error) -> Error {
         message: error.to_string(),
         host: error.host_error().cloned(),
         files_changed: false,
+        manual_downloads: Vec::new(),
     })
 }
 

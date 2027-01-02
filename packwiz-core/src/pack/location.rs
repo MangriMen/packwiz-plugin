@@ -2,7 +2,10 @@
 
 use aether_core_plugin_api::v0::ImportSourceDto;
 
-use crate::{Result, ResultExt, host::Host};
+use crate::{
+    Result, ResultExt,
+    host::{Host, HttpAnswer},
+};
 
 /// Where a file of the pack is: on the web, or in a folder the user granted the plugin.
 #[derive(Debug, PartialEq, Eq)]
@@ -37,37 +40,45 @@ impl PackLocation {
 
     /// The file at `relative_path` from the folder this one is in.
     pub fn beside(&self, relative_path: &str) -> Self {
-        let in_folder_of = |path: &str| {
+        let in_folder_of = |path: &str, relative_path: &str| {
             let folder = path.rsplit_once('/').map_or(".", |(folder, _)| folder);
             format!("{folder}/{relative_path}")
         };
 
         match self {
-            // The query belongs to this file, not to its folder, and may have a `/` in it.
-            Self::Url(url) => Self::Url(in_folder_of(
-                url.split_once('?').map_or(url, |(url, _)| url),
-            )),
-            Self::File(path) => Self::File(in_folder_of(path)),
+            Self::Url(url) => {
+                // The query belongs to this file, not to its folder, and may have a `/` in it.
+                let url = url.split_once('?').map_or(url.as_str(), |(url, _)| url);
+                // The name of a file may have what means something else in a URL.
+                let relative_path = relative_path
+                    .replace('%', "%25")
+                    .replace('?', "%3F")
+                    .replace('#', "%23");
+                Self::Url(in_folder_of(url, &relative_path))
+            }
+            Self::File(path) => Self::File(in_folder_of(path, relative_path)),
         }
     }
 
     pub fn read(&self, host: &dyn Host) -> Result<Vec<u8>> {
         match self {
-            Self::Url(url) => {
-                let context = || format!("Failed to download {url}");
-                let (status, body) = host.http_get(url).context(context())?;
-
-                // A 404 page must never be parsed as a pack.
-                if !(200..300).contains(&status) {
-                    return Err(format!("{}: it responded with HTTP {status}", context()).into());
-                }
-
-                Ok(body)
-            }
+            Self::Url(url) => host
+                .http_get(url)
+                .context(format!("Failed to download {url}"))
+                .and_then(|answer| successful(url, answer)),
             Self::File(path) => host
                 .read_granted_file(path)
                 .context(format!("Failed to read {path}")),
         }
+    }
+}
+
+/// The body of an answer from `url`. A 404 page must never be parsed as a file of the pack.
+pub fn successful(url: &str, HttpAnswer { status, body }: HttpAnswer) -> Result<Vec<u8>> {
+    if (200..300).contains(&status) {
+        Ok(body)
+    } else {
+        Err(format!("Failed to download {url}: it responded with HTTP {status}").into())
     }
 }
 
@@ -104,6 +115,20 @@ mod tests {
             assert_eq!(location.as_str(), pack);
             assert_eq!(location.beside("mods/x.pw.toml").as_str(), beside);
         }
+    }
+
+    #[test]
+    fn should_keep_a_file_name_whole_in_a_url() {
+        let beside = |pack: &str| {
+            let location = PackLocation::from_pack_path(pack).beside("mods/50% #1?.toml");
+            location.as_str().to_owned()
+        };
+
+        assert_eq!(
+            beside("https://a.b/pack.toml"),
+            "https://a.b/mods/50%25 %231%3F.toml"
+        );
+        assert_eq!(beside("/mnt/d/pack.toml"), "/mnt/d/mods/50% #1?.toml");
     }
 
     #[test]

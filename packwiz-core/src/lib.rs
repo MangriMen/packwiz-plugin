@@ -6,6 +6,7 @@ mod error;
 mod host;
 mod import;
 mod installer;
+mod optional;
 mod pack;
 mod parse;
 mod plugin_folder;
@@ -15,6 +16,7 @@ mod update;
 use error::ResultExt;
 
 pub use error::{Error, Result};
-pub use host::{Content, Host, LogLevel};
+pub use host::{Content, Host, HttpAnswer, LogLevel};
 pub use import::import;
+pub use optional::list_optional_files;
 pub use update::{update, update_before_launch};

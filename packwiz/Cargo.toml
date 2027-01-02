@@ -17,6 +17,7 @@ host_functions = [
     "log",
     "run_command",
     "http_get",
+    "http_get_many",
     "download_to_cache",
     "get_java",
     "install_java",

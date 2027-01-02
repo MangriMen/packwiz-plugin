@@ -1,13 +1,20 @@
 //! `packwiz.json`, where `packwiz-installer` records what it installed in an instance. It is how
-//! a file is followed through an update that renames it.
+//! a file is followed through an update that renames it, and how the installer is told which
+//! optional files the user wants: without its window it asks nobody and takes them all, unless it
+//! finds each one in the record.
 
 use std::collections::{BTreeMap, HashSet};
 
 use aether_core_plugin_api::v0::HostError;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::{
-    Result, ResultExt, host::Host, pack::PackwizPack, parse, plugin_folder::plugin_folder,
+    Result, ResultExt,
+    host::Host,
+    pack::{FileHash, IndexFile, PackIndex, PackwizPack},
+    parse,
+    plugin_folder::plugin_folder,
 };
 
 const FILE_NAME: &str = "packwiz.json";
@@ -22,31 +29,38 @@ pub fn record_path(host: &dyn Host, instance_id: &str) -> Result<String> {
 ///
 /// An entry is the file itself, or the `.pw.toml` that says what to download. The name of a
 /// downloaded file changes from version to version, its entry does not.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InstalledFiles {
     #[serde(rename = "cachedFiles", default)]
     files: BTreeMap<String, InstalledFile>,
-    /// Of the `pack.toml` that was installed last. Absent before the first installation finished,
-    /// and when the user went on past files that failed to download.
-    #[serde(rename = "packFileHash")]
+    /// Of the `pack.toml` that was installed last. Absent before the first installation finished.
+    #[serde(rename = "packFileHash", skip_serializing_if = "Option::is_none")]
     pack_hash: Option<FileHash>,
-    /// The record as it was read.
-    #[serde(skip)]
-    bytes: Vec<u8>,
+    #[serde(rename = "indexFileHash", skip_serializing_if = "Option::is_none")]
+    index_hash: Option<FileHash>,
+    /// What only the installer reads; it goes back as it was.
+    #[serde(flatten)]
+    rest: Map<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
-struct FileHash {
-    #[serde(rename = "type")]
-    algorithm: String,
-    value: String,
-}
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct InstalledFile {
+    /// Of the entry as it was installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hash: Option<FileHash>,
     /// Absent for a file that is not installed: of the other side, or optional and not chosen.
-    #[serde(rename = "cachedLocation")]
+    #[serde(rename = "cachedLocation", skip_serializing_if = "Option::is_none")]
     location: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_optional: Option<bool>,
+    /// Whether the optional file is taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    option_value: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    only_other_side: Option<bool>,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
 }
 
 impl InstalledFiles {
@@ -55,17 +69,17 @@ impl InstalledFiles {
     /// An instance of a plugin that kept the record elsewhere is told by having none. This one has
     /// to have it also when its first installation does not finish.
     pub fn start(host: &dyn Host, instance_id: &str) -> Result<Self> {
-        let bytes = b"{}".to_vec();
-        host.write_instance_file(instance_id, &record_path(host, instance_id)?, bytes.clone())
-            .context(format!("Failed to write {FILE_NAME}"))?;
-
-        Self::from_json(bytes)
+        let record = Self::default();
+        record.save(host, instance_id)?;
+        Ok(record)
     }
 
-    fn from_json(bytes: Vec<u8>) -> Result<Self> {
-        let record: Self = parse::json(FILE_NAME, &bytes)?;
+    pub fn save(&self, host: &dyn Host, instance_id: &str) -> Result<()> {
+        let context = || format!("Failed to write {FILE_NAME}");
+        let bytes = serde_json::to_vec(self).map_err(|e| format!("{}: {e}", context()))?;
 
-        Ok(Self { bytes, ..record })
+        host.write_instance_file(instance_id, &record_path(host, instance_id)?, bytes)
+            .context(context())
     }
 
     /// Without the record the installer takes the update for the first installation, and leaves
@@ -75,7 +89,7 @@ impl InstalledFiles {
         let folder = plugin_folder(host, instance_id)?;
 
         match host.read_instance_file(instance_id, &format!("{folder}/{FILE_NAME}")) {
-            Ok(bytes) => Self::from_json(bytes),
+            Ok(bytes) => parse::json(FILE_NAME, &bytes),
             Err(e) if matches!(e.0.host, Some(HostError::NotFound { .. })) => Err(format!(
                 "This instance was installed by an older version of the plugin. Move \
                  `{FILE_NAME}` from the instance folder to `{folder}/` inside it, then update \
@@ -89,18 +103,89 @@ impl InstalledFiles {
 
     /// Whether the files are of this very `pack.toml`.
     pub fn is_of(&self, pack: &PackwizPack) -> bool {
-        self.pack_hash.as_ref().is_some_and(|hash| {
-            hash.algorithm == "sha256" && hash.value.eq_ignore_ascii_case(&pack.sha256)
+        self.pack_hash
+            .as_ref()
+            .is_some_and(|hash| hash.is(&pack.hash))
+    }
+
+    /// The optional files the instance has had to choose, and whether each one is taken.
+    pub fn choices(&self) -> BTreeMap<String, bool> {
+        self.files
+            .iter()
+            // The installer notes those of a server too, and takes them all there.
+            .filter(|(_, file)| {
+                file.is_optional == Some(true) && file.only_other_side != Some(true)
+            })
+            .map(|(entry, file)| (entry.clone(), file.option_value.unwrap_or(true)))
+            .collect()
+    }
+
+    /// Whether this very version of the file is installed, and is not optional.
+    pub fn has_required(&self, file: &IndexFile) -> bool {
+        self.files.get(&file.path).is_some_and(|installed| {
+            installed.is_optional != Some(true)
+                && installed
+                    .hash
+                    .as_ref()
+                    .is_some_and(|hash| hash.is(&file.hash))
         })
     }
 
-    pub fn names_no_pack(&self) -> bool {
-        self.pack_hash.is_none()
+    /// Make the installer take the optional `file`, or leave it out and delete it if it is there.
+    pub fn choose(&mut self, file: &IndexFile, take: bool) {
+        let entry = self.files.entry(file.path.clone()).or_default();
+
+        entry.is_optional = Some(true);
+        entry.only_other_side = None;
+        if !take {
+            // Otherwise the installer looks it up on CurseForge, and when it is one of those that
+            // only the user can download, it stops until they do.
+            entry.hash = Some(file.hash.clone());
+        }
+        self.set_choice(&file.path, take);
     }
 
-    /// Whether the installer has written nothing between the two.
-    pub fn is_unchanged_since(&self, before: &Self) -> bool {
-        self.bytes == before.bytes
+    /// Put `choices` back over what the installer made of them, in the files it knows as optional.
+    pub fn restore_choices(&mut self, choices: &BTreeMap<String, bool>) {
+        for id in self.choices().into_keys() {
+            if let Some(&take) = choices.get(&id) {
+                self.set_choice(&id, take);
+            }
+        }
+    }
+
+    fn set_choice(&mut self, id: &str, take: bool) {
+        let Some(file) = self.files.get_mut(id) else {
+            return;
+        };
+
+        file.option_value = Some(take);
+        // In a pack that did not change the installer looks for missing files, not for ones to
+        // delete.
+        if !take && file.location.is_some() {
+            self.pack_hash = None;
+            self.index_hash = None;
+        }
+    }
+
+    /// Note that a run that did not finish had already put the optional `file` at `location`. The
+    /// installer deletes only what is in the record, so the file would stay when it is not chosen
+    /// the next time.
+    pub fn note_left(&mut self, file: &IndexFile, location: &str) {
+        self.files
+            .entry(file.path.clone())
+            .or_default()
+            .location
+            .get_or_insert_with(|| location.to_owned());
+    }
+
+    /// Forget the files that are neither installed nor in the pack any more. The installer keeps
+    /// them, and with a chosen one among them it takes every update for an unfinished one.
+    pub fn forget_dropped(&mut self, index: &PackIndex) {
+        let in_pack: HashSet<&str> = index.files.iter().map(|file| file.path.as_str()).collect();
+
+        self.files
+            .retain(|entry, file| file.location.is_some() || in_pack.contains(entry.as_str()));
     }
 
     fn entry_at(&self, path: &str) -> Option<&str> {
@@ -163,23 +248,10 @@ impl InstalledFiles {
     }
 }
 
-/// packwiz puts a download next to the `.pw.toml` that describes it, here the one at `entry`.
-pub fn download_location(entry: &str, metafile: &[u8]) -> Result<String> {
-    #[derive(Deserialize)]
-    struct Metafile {
-        filename: String,
-    }
-
-    let Metafile { filename } = parse::toml(entry, metafile)?;
-
-    Ok(match entry.rsplit_once('/') {
-        Some((folder, _)) => format!("{folder}/{filename}"),
-        None => filename,
-    })
-}
-
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::host::fake::{FakeHost, INSTANCE, RECORD};
 
@@ -204,8 +276,11 @@ mod tests {
             files: files
                 .iter()
                 .map(|&(entry, location)| {
-                    let location = Some(location.to_owned());
-                    (entry.to_owned(), InstalledFile { location })
+                    let file = InstalledFile {
+                        location: Some(location.to_owned()),
+                        ..InstalledFile::default()
+                    };
+                    (entry.to_owned(), file)
                 })
                 .collect(),
             ..InstalledFiles::default()
@@ -244,10 +319,141 @@ mod tests {
 
         let started = InstalledFiles::start(&host, INSTANCE).unwrap();
 
-        let installed = InstalledFiles::load(&host, INSTANCE).unwrap();
-        assert!(installed.files.is_empty());
-        assert!(installed.names_no_pack());
-        assert!(installed.is_unchanged_since(&started));
+        assert!(started.files.is_empty());
+        assert_eq!(InstalledFiles::load(&host, INSTANCE).unwrap(), started);
+    }
+
+    fn index_file(path: &str, hash: &str) -> IndexFile {
+        IndexFile {
+            path: path.to_owned(),
+            hash: FileHash {
+                format: "sha256".to_owned(),
+                value: hash.to_owned(),
+            },
+            is_metafile: true,
+            alias: None,
+        }
+    }
+
+    fn json(record: &InstalledFiles) -> Value {
+        serde_json::to_value(record).unwrap()
+    }
+
+    fn from_json(record: Value) -> InstalledFiles {
+        serde_json::from_value(record).unwrap()
+    }
+
+    #[test]
+    fn should_give_back_all_the_installer_wrote() {
+        let record: Value = serde_json::from_str(INSTALLED).unwrap();
+
+        assert_eq!(json(&from_json(record.clone())), record);
+    }
+
+    #[test]
+    fn should_know_what_was_chosen() {
+        let record = from_json(json!({ "cachedFiles": {
+            "on": { "isOptional": true, "optionValue": true },
+            "off": { "isOptional": true, "optionValue": false },
+            "server": { "isOptional": true, "optionValue": true, "onlyOtherSide": true },
+            "required": { "optionValue": true },
+        }}));
+
+        let choices: Vec<_> = record.choices().into_iter().collect();
+
+        assert_eq!(
+            choices,
+            [("off".to_owned(), false), ("on".to_owned(), true)]
+        );
+    }
+
+    #[test]
+    fn should_tell_a_required_file_by_its_hash() {
+        let hash = json!({ "type": "sha256", "value": "0A" });
+        let record = from_json(json!({ "cachedFiles": {
+            "lib": { "hash": hash },
+            "map": { "hash": hash, "isOptional": true },
+            "server": { "onlyOtherSide": true },
+        }}));
+        let has = |path: &str, hash: &str| record.has_required(&index_file(path, hash));
+
+        assert!(has("lib", "0a"));
+        assert!(!has("lib", "0b"));
+        assert!(!has("map", "0a"));
+        assert!(!has("server", "0a"));
+        assert!(!has("new", "0a"));
+    }
+
+    #[test]
+    fn should_write_a_choice_as_the_installer_reads_it() {
+        let hash = |value: &str| json!({ "type": "sha256", "value": value });
+        let mut record = from_json(json!({
+            "packFileHash": hash("01"),
+            "indexFileHash": hash("02"),
+            "cachedFiles": {
+                "was-required": { "hash": hash("03"), "cachedLocation": "a.jar", "linkedFileHash": 1 },
+                "was-server": { "isOptional": true, "optionValue": true, "onlyOtherSide": true },
+            }
+        }));
+
+        record.choose(&index_file("new", "04"), true);
+        record.choose(&index_file("new-off", "05"), false);
+        record.choose(&index_file("was-server", "06"), true);
+        assert_eq!(
+            json(&record),
+            json!({
+                "packFileHash": hash("01"),
+                "indexFileHash": hash("02"),
+                "cachedFiles": {
+                    "new": { "isOptional": true, "optionValue": true },
+                    "new-off": { "isOptional": true, "optionValue": false, "hash": hash("05") },
+                    "was-server": { "isOptional": true, "optionValue": true },
+                    "was-required": { "hash": hash("03"), "cachedLocation": "a.jar", "linkedFileHash": 1 },
+                }
+            })
+        );
+
+        // An installed file to delete.
+        record.choose(&index_file("was-required", "03"), false);
+        let record = json(&record);
+        assert!(record.get("packFileHash").is_none());
+        assert!(record.get("indexFileHash").is_none());
+        assert_eq!(
+            record["cachedFiles"]["was-required"],
+            json!({
+                "isOptional": true,
+                "optionValue": false,
+                "hash": hash("03"),
+                "cachedLocation": "a.jar",
+                "linkedFileHash": 1
+            })
+        );
+    }
+
+    #[test]
+    fn should_forget_only_what_is_neither_installed_nor_in_the_pack() {
+        let mut files = record(&[("installed", "a.jar")]);
+        files.choose(&index_file("in-pack", "00"), true);
+        files.choose(&index_file("dropped", "00"), true);
+
+        files.forget_dropped(&PackIndex {
+            files: vec![index_file("in-pack", "00")],
+        });
+
+        let left: Vec<_> = files.files.into_keys().collect();
+        assert_eq!(left, ["in-pack", "installed"]);
+    }
+
+    #[test]
+    fn should_note_a_file_left_by_a_run_that_did_not_finish() {
+        let mut files = record(&[(LIB, OLD)]);
+
+        files.note_left(&index_file(LIB, "00"), NEW);
+        files.note_left(&index_file("mods/map.pw.toml", "00"), "mods/map.jar");
+
+        assert_eq!(files.location_of(LIB), Some(OLD));
+        assert_eq!(files.location_of("mods/map.pw.toml"), Some("mods/map.jar"));
+        assert!(files.choices().is_empty());
     }
 
     #[test]
@@ -331,20 +537,5 @@ mod tests {
         assert_eq!(after(&["mods/other.jar"], Some(NEW)), [OLD]);
         // The pack could not be read.
         assert_eq!(after(&[NEW], None), [OLD]);
-    }
-
-    #[test]
-    fn should_place_the_download_next_to_its_metafile() {
-        let metafile = b"name = \"Lib\"\nfilename = \"lib-2.jar\"\nside = \"both\"\n";
-
-        assert_eq!(
-            download_location("mods/lib.pw.toml", metafile).unwrap(),
-            "mods/lib-2.jar"
-        );
-        assert_eq!(
-            download_location("lib.pw.toml", metafile).unwrap(),
-            "lib-2.jar"
-        );
-        assert!(download_location("mods/lib.pw.toml", b"name = \"Lib\"").is_err());
     }
 }

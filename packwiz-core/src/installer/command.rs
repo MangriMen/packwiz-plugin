@@ -1,6 +1,6 @@
-//! The command that runs `packwiz-installer`, and what its answer means.
+//! The command that runs `packwiz-installer`.
 
-use aether_core_plugin_api::v0::{CommandDto, OutputDto};
+use aether_core_plugin_api::v0::CommandDto;
 
 use crate::{Result, ResultExt, host::Host};
 
@@ -63,11 +63,15 @@ pub fn command(host: &dyn Host, instance_id: &str, pack_path: &str) -> Result<Co
     Ok(CommandDto {
         program: java,
         args: vec![
+            // What the installer prints is read by the plugin, and has names of files in it.
+            "-Dfile.encoding=UTF-8".to_owned(),
             "-jar".to_owned(),
             format!("#{bootstrap}"),
             "--bootstrap-no-update".to_owned(),
             "--bootstrap-main-jar".to_owned(),
             format!("#{installer}"),
+            // No window: the launcher asks what there is to ask.
+            "-g".to_owned(),
             "--meta-file".to_owned(),
             record_path(host, instance_id)?,
             pack_path.to_owned(),
@@ -76,39 +80,10 @@ pub fn command(host: &dyn Host, instance_id: &str, pack_path: &str) -> Result<Co
     })
 }
 
-/// To the host a non-zero exit is an answer like any other, so a failed installer has to be told
-/// from it here.
-pub fn succeeded(output: &OutputDto) -> Result<()> {
-    if output.success() {
-        return Ok(());
-    }
-
-    let exit = match output.exit_code {
-        Some(code) => format!("exited with code {code}"),
-        None => "was killed".to_owned(),
-    };
-
-    // packwiz-installer reports some failures on stdout; stderr is preferred when it has any.
-    let (stream, truncated) = if output.stderr.iter().any(|b| !b.is_ascii_whitespace()) {
-        (&output.stderr, output.stderr_truncated)
-    } else {
-        (&output.stdout, output.stdout_truncated)
-    };
-    let text = String::from_utf8_lossy(stream);
-    let text = text.trim();
-
-    Err(match (text.is_empty(), truncated) {
-        (true, _) => format!("packwiz-installer {exit}"),
-        (false, false) => format!("packwiz-installer {exit}: {text}"),
-        (false, true) => format!("packwiz-installer {exit}: {text} (output cut short)"),
-    }
-    .into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::fake::{FakeHost, INSTANCE, RECORD, exit};
+    use crate::host::fake::{FakeHost, INSTANCE, RECORD};
 
     #[test]
     fn should_run_the_cached_jars_in_the_instance() {
@@ -118,11 +93,13 @@ mod tests {
         assert_eq!(
             command.args,
             [
+                "-Dfile.encoding=UTF-8",
                 "-jar",
                 &format!("#/cache/{}", BOOTSTRAP.sha256),
                 "--bootstrap-no-update",
                 "--bootstrap-main-jar",
                 &format!("#/cache/{}", INSTALLER.sha256),
+                "-g",
                 "--meta-file",
                 RECORD,
                 "https://a.b/pack.toml",
@@ -141,37 +118,5 @@ mod tests {
         let command = command(&host, INSTANCE, "pack.toml").unwrap();
 
         assert_eq!(command.program, "/installed-java/8");
-    }
-
-    #[test]
-    fn should_say_why_the_installer_failed() {
-        let message = |output: OutputDto| succeeded(&output).unwrap_err().to_string();
-
-        assert!(succeeded(&exit(0)).is_ok());
-        assert_eq!(message(exit(1)), "packwiz-installer exited with code 1");
-        assert_eq!(
-            message(OutputDto {
-                exit_code: None,
-                ..exit(0)
-            }),
-            "packwiz-installer was killed"
-        );
-        assert_eq!(
-            message(OutputDto {
-                stdout: b"out\n".to_vec(),
-                stderr: b" \n".to_vec(),
-                ..exit(1)
-            }),
-            "packwiz-installer exited with code 1: out"
-        );
-        assert_eq!(
-            message(OutputDto {
-                stdout: b"out".to_vec(),
-                stderr: b"err".to_vec(),
-                stderr_truncated: true,
-                ..exit(1)
-            }),
-            "packwiz-installer exited with code 1: err (output cut short)"
-        );
     }
 }

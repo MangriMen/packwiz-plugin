@@ -11,7 +11,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 [[package]]
 name = "aether-core-plugin-api"
 version = "0.6.0"
-source = "git+https://github.com/MangriMen/aether.git#a5b6087af0e11da1f163e2283124d1ae7c0620b6"
+source = "git+https://github.com/MangriMen/aether.git#a0507f419c6e3c64dd7e41c108d5dccdad503ffe"
 dependencies = [
  "register-schema",
  "rmp-serde",
@@ -24,7 +24,7 @@ dependencies = [
 [[package]]
 name = "aether-core-plugin-pdk"
 version = "0.3.0"
-source = "git+https://github.com/MangriMen/aether.git#a5b6087af0e11da1f163e2283124d1ae7c0620b6"
+source = "git+https://github.com/MangriMen/aether.git#a0507f419c6e3c64dd7e41c108d5dccdad503ffe"
 dependencies = [
  "aether-core-plugin-api",
  "anyhow",
@@ -898,7 +898,7 @@ dependencies = [
 [[package]]
 name = "register-schema"
 version = "0.1.0"
-source = "git+https://github.com/MangriMen/aether.git#a5b6087af0e11da1f163e2283124d1ae7c0620b6"
+source = "git+https://github.com/MangriMen/aether.git#a0507f419c6e3c64dd7e41c108d5dccdad503ffe"
 dependencies = [
  "inventory",
  "register-schema-derive",
@@ -908,7 +908,7 @@ dependencies = [
 [[package]]
 name = "register-schema-derive"
 version = "0.1.0"
-source = "git+https://github.com/MangriMen/aether.git#a5b6087af0e11da1f163e2283124d1ae7c0620b6"
+source = "git+https://github.com/MangriMen/aether.git#a0507f419c6e3c64dd7e41c108d5dccdad503ffe"
 dependencies = [
  "quote",
  "syn 3.0.10",

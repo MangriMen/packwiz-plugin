@@ -38,8 +38,16 @@ pub trait Host {
     /// The id the launcher knows this plugin by.
     fn plugin_id(&self) -> Result<String>;
 
-    /// The status and the body of the answer. Any status is an answer, a 404 too.
-    fn http_get(&self, url: &str) -> Result<(u16, Vec<u8>)>;
+    fn http_get(&self, url: &str) -> Result<HttpAnswer>;
+
+    /// The same for each of the URLs, side by side. At most 1000 of them.
+    fn http_get_many(&self, urls: &[String]) -> Result<Vec<Result<HttpAnswer>>>;
+
+    /// What was kept under the name, if it is still there.
+    fn read_cache(&self, name: &str) -> Option<Vec<u8>>;
+
+    /// Keep the bytes in the plugin's cache, for all instances. The user may empty it.
+    fn write_cache(&self, name: &str, bytes: &[u8]) -> Result<()>;
 
     /// A file from a folder the user granted the plugin, by its plugin-side path.
     fn read_granted_file(&self, path: &str) -> Result<Vec<u8>>;
@@ -77,6 +85,12 @@ pub trait Host {
 
     /// Run the command and wait for it. Any exit code is an answer.
     fn run_command(&self, command: CommandDto) -> Result<OutputDto>;
+}
+
+/// Any status is an answer, a 404 too.
+pub struct HttpAnswer {
+    pub status: u16,
+    pub body: Vec<u8>,
 }
 
 /// A mod or another content file of an instance.
