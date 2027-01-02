@@ -1,14 +1,19 @@
 //! A launcher for the tests: one instance, kept in memory.
 
-use std::{cell::RefCell, collections::BTreeMap, fmt::Write};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    fmt::Write,
+};
 
 use aether_core_plugin_api::v0::{
-    CommandDto, HostError, HttpErrorDto, NewInstanceDto, OutputDto, PluginFailureDto,
+    CommandDto, HostError, HttpErrorDto, HttpResponseDto, NewInstanceDto, OutputDto,
+    PluginFailureDto,
 };
 
 use crate::{
     Error, Result,
-    host::{Content, Host, HttpAnswer, LogLevel},
+    host::{Content, Host, LogLevel},
     pack::{FileHash, PackLocation, PackwizPack},
 };
 
@@ -203,7 +208,7 @@ impl FakeHost {
         serde_json::from_slice(&get(&self.files, RECORD).unwrap()).unwrap()
     }
 
-    fn answer(&self, url: &str) -> Result<HttpAnswer> {
+    fn answer(&self, url: &str) -> Result<HttpResponseDto> {
         let times = {
             let mut requests = self.requests.borrow_mut();
             requests.push(url.to_owned());
@@ -217,7 +222,11 @@ impl FakeHost {
             Ok(body) => (200, body),
             Err(_) => (404, b"Not found".to_vec()),
         };
-        Ok(HttpAnswer { status, body })
+        Ok(HttpResponseDto {
+            status,
+            headers: HashMap::new(),
+            body,
+        })
     }
 
     pub fn put_on_web(&self, url: &str, body: impl AsRef<[u8]>) {
@@ -300,11 +309,11 @@ impl Host for FakeHost {
         Ok(PLUGIN.to_owned())
     }
 
-    fn http_get(&self, url: &str) -> Result<HttpAnswer> {
+    fn http_get(&self, url: &str) -> Result<HttpResponseDto> {
         self.answer(url)
     }
 
-    fn http_get_many(&self, urls: &[String]) -> Result<Vec<Result<HttpAnswer>>> {
+    fn http_get_many(&self, urls: &[String]) -> Result<Vec<Result<HttpResponseDto>>> {
         assert!((1..=1000).contains(&urls.len()));
         Ok(urls.iter().map(|url| self.answer(url)).collect())
     }

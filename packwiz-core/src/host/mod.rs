@@ -3,7 +3,7 @@
 #[cfg(test)]
 pub mod fake;
 
-use aether_core_plugin_api::v0::{CommandDto, NewInstanceDto, OutputDto};
+use aether_core_plugin_api::v0::{CommandDto, HttpResponseDto, NewInstanceDto, OutputDto};
 
 use crate::Result;
 
@@ -38,10 +38,11 @@ pub trait Host {
     /// The id the launcher knows this plugin by.
     fn plugin_id(&self) -> Result<String>;
 
-    fn http_get(&self, url: &str) -> Result<HttpAnswer>;
+    /// Any status is an answer, a 404 too.
+    fn http_get(&self, url: &str) -> Result<HttpResponseDto>;
 
     /// The same for each of the URLs, side by side. At most 1000 of them.
-    fn http_get_many(&self, urls: &[String]) -> Result<Vec<Result<HttpAnswer>>>;
+    fn http_get_many(&self, urls: &[String]) -> Result<Vec<Result<HttpResponseDto>>>;
 
     /// What was kept under the name, if it is still there.
     fn read_cache(&self, name: &str) -> Option<Vec<u8>>;
@@ -85,12 +86,6 @@ pub trait Host {
 
     /// Run the command and wait for it. Any exit code is an answer.
     fn run_command(&self, command: CommandDto) -> Result<OutputDto>;
-}
-
-/// Any status is an answer, a 404 too.
-pub struct HttpAnswer {
-    pub status: u16,
-    pub body: Vec<u8>,
 }
 
 /// A mod or another content file of an instance.

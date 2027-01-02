@@ -43,16 +43,18 @@ impl Metafile {
         parse::toml(path, bytes)
     }
 
-    /// The metafiles of `files`, in the same order. One that cannot be read fails them all.
-    pub fn read_all(
+    /// Each of `files` with its metafile. One that cannot be read fails them all.
+    pub fn read_all<'f>(
         host: &dyn Host,
         location: &PackLocation,
-        files: &[&IndexFile],
-    ) -> Result<Vec<Self>> {
-        fetch(host, location, files)?
-            .iter()
-            .zip(files)
-            .map(|(bytes, file)| Self::from_toml(&file.path, bytes))
+        files: Vec<&'f IndexFile>,
+    ) -> Result<Vec<(&'f IndexFile, Self)>> {
+        let contents = fetch(host, location, &files)?;
+
+        files
+            .into_iter()
+            .zip(contents)
+            .map(|(file, bytes)| Ok((file, Self::from_toml(&file.path, &bytes)?)))
             .collect()
     }
 

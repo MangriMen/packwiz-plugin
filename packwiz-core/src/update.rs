@@ -217,9 +217,12 @@ impl<'a> PackUpdate<'a> {
         } else {
             record.save(host, instance_id)
         };
-        let is_saved = saved.is_ok();
-        let output = saved.and_then(|()| host.run_command(command));
-        let ran = is_saved && !output.as_ref().is_err_and(was_refused);
+        let mut ran = false;
+        let output = saved.and_then(|()| {
+            let output = host.run_command(command);
+            ran = !output.as_ref().is_err_and(was_refused);
+            output
+        });
         let updated = output.and_then(|output| self.check(&output));
 
         if updated.is_err() {
@@ -264,7 +267,9 @@ impl<'a> PackUpdate<'a> {
                 installer::printed(output)
             ));
 
-            let files = installer::manual_downloads(self.host, &self.location, &self.pack, output);
+            let index = self.optional.as_ref().map(|optional| &optional.index);
+            let files =
+                installer::manual_downloads(self.host, &self.location, &self.pack, index, output);
             if files.is_empty() {
                 e
             } else {
@@ -946,12 +951,11 @@ mod tests {
         host.record_pack(&format!(
             r#"{{"mods/lib.pw.toml": {{"hash": {{"type": "sha256", "value": "{lib_hash}"}}}}}}"#
         ));
-        host.installer = Box::new(|_, _| {
-            Ok(OutputDto {
-                stderr: MANUAL_STDERR.as_bytes().to_vec(),
-                ..exit(1)
-            })
-        });
+        let needs_the_user = || OutputDto {
+            stderr: MANUAL_STDERR.as_bytes().to_vec(),
+            ..exit(1)
+        };
+        host.installer = Box::new(move |_, _| Ok(needs_the_user()));
         let file = |name: &str, page: &str, path: &str| ManualDownloadDto {
             name: name.to_owned(),
             url: format!("https://www.curseforge.com/minecraft/{page}"),
@@ -970,12 +974,10 @@ mod tests {
         assert!(!failure.files_changed);
 
         // Without the pack there is no telling where they go, but the pages are in the message.
-        host.installer = Box::new(|host, _| {
-            host.web.borrow_mut().clear();
-            Ok(OutputDto {
-                stderr: MANUAL_STDERR.as_bytes().to_vec(),
-                ..exit(1)
-            })
+        host.cache.take();
+        host.installer = Box::new(move |host, _| {
+            host.web.take();
+            Ok(needs_the_user())
         });
         let Error(failure) = run(&host).unwrap_err();
         assert!(failure.manual_downloads.is_empty());

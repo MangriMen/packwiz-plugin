@@ -10,6 +10,19 @@ it: the launcher offers the update, and moves the instance to the new game once 
 The same goes for an instance whose Minecraft version or mod loader you changed yourself: an update
 takes it back to the game of the pack.
 
+## Optional mods
+
+The launcher asks which of the pack's optional mods to take, and shows them again at any time on the
+card of the pack; the installer opens no window of its own. The choice is kept from one version of
+the pack to the next. An update before a launch does not stop to ask: it takes the new optional mods
+the pack has on by default, and the launcher then offers to choose.
+
+Nothing is installed while the plugin cannot read the file of even one new mod: it may be an
+optional one, and the installer would take it and all the others without asking.
+
+Some mods of CurseForge may be downloaded only by hand. The launcher then lists them with their
+pages and the folders they belong in.
+
 ## Instances of an older plugin
 
 What the installer put into an instance is recorded in `packwiz.json`. The plugins for API `0.5`

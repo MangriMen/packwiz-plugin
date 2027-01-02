@@ -58,17 +58,18 @@ fn reason(output: &OutputDto) -> Option<String> {
     let stderr = text(&output.stderr);
 
     let what = fatal_step(&stdout).or_else(|| failed_files(&stdout));
-    let why = causes(&stderr);
+    let why = Some(causes(&stderr).join("; ")).filter(|why| !why.is_empty());
 
-    match (what, why.is_empty()) {
-        (Some(what), false) => Some(format!("{what}: {}", why.join("; "))),
-        (Some(what), true) => Some(what),
-        (None, false) => Some(why.join("; ")),
-        // Not the words of v0.5.14, but they may still tell something.
-        (None, true) => stdout
-            .lines()
-            .rfind(|line| !line.trim().is_empty())
-            .map(|line| line.trim().to_owned()),
+    match (what, why) {
+        (Some(what), Some(why)) => Some(format!("{what}: {why}")),
+        // The last line is not in the words of v0.5.14, but it may still tell something.
+        (what, why) => what.or(why).or_else(|| {
+            stdout
+                .lines()
+                .map(str::trim)
+                .rfind(|line| !line.is_empty())
+                .map(str::to_owned)
+        }),
     }
 }
 
@@ -132,7 +133,7 @@ mod tests {
     use super::*;
     use crate::host::fake::{MANUAL_STDERR, exit};
 
-    fn printed(stdout: &str, stderr: &str) -> OutputDto {
+    fn output_of(stdout: &str, stderr: &str) -> OutputDto {
         OutputDto {
             stdout: stdout.as_bytes().to_vec(),
             stderr: stderr.as_bytes().to_vec(),
@@ -148,7 +149,7 @@ mod tests {
 
     #[test]
     fn should_name_the_files_that_failed_and_why() {
-        let output = printed(
+        let output = output_of(
             "Loading pack file...\n\
              Failed to download modpack, the following errors were encountered:\n\
              Lib: Some Map: Update cancelled by user!\n",
@@ -169,7 +170,7 @@ mod tests {
 
     #[test]
     fn should_name_the_step_that_failed() {
-        let output = printed(
+        let output = output_of(
             "Loading pack file...\n[FATAL] Failed to download pack.toml: \n",
             "java.net.SocketTimeoutException: timeout\n\tat okio.a(b.kt:1)\n",
         );
@@ -178,7 +179,7 @@ mod tests {
             "packwiz-installer: Failed to download pack.toml: timeout"
         );
 
-        let output = printed("[FATAL] Your index file hash is invalid!\n", "");
+        let output = output_of("[FATAL] Your index file hash is invalid!\n", "");
         assert_eq!(
             message(&output),
             "packwiz-installer: Your index file hash is invalid!"
@@ -190,11 +191,11 @@ mod tests {
         assert!(succeeded(&exit(0)).is_ok());
         assert_eq!(message(&exit(1)), "packwiz-installer exited with code 1");
         assert_eq!(
-            message(&printed("out\n\n", " \n")),
+            message(&output_of("out\n\n", " \n")),
             "packwiz-installer: out"
         );
         assert_eq!(
-            message(&printed("out", "Error: Could not create the JVM.\n")),
+            message(&output_of("out", "Error: Could not create the JVM.\n")),
             "packwiz-installer: Error: Could not create the JVM."
         );
         assert_eq!(
@@ -205,7 +206,7 @@ mod tests {
             "packwiz-installer was killed"
         );
 
-        let long = message(&printed("", &"ж".repeat(MESSAGE_LIMIT)));
+        let long = message(&output_of("", &"ж".repeat(MESSAGE_LIMIT)));
         assert!(long.len() <= MESSAGE_LIMIT + '…'.len_utf8());
         assert!(long.ends_with("ж…"), "{long}");
     }
@@ -215,12 +216,12 @@ mod tests {
         let page = |file: &str| format!("https://www.curseforge.com/minecraft/{file}");
 
         assert_eq!(
-            curseforge_pages(&printed("", MANUAL_STDERR)),
+            curseforge_pages(&output_of("", MANUAL_STDERR)),
             [
                 (42, page("mc-mods/map/files/42")),
                 (43, page("shaders/light/files/43"))
             ]
         );
-        assert!(curseforge_pages(&printed("", "java.lang.Exception: Hash invalid!")).is_empty());
+        assert!(curseforge_pages(&output_of("", "java.lang.Exception: Hash invalid!")).is_empty());
     }
 }

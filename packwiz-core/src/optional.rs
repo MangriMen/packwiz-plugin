@@ -85,8 +85,8 @@ impl OptionalFile {
 }
 
 impl OptionalFiles {
-    /// Only the metafile of a file says whether it is optional, so they are all read but those
-    /// `installed` tells it of.
+    /// Only its metafile says whether a file is optional, so all of them are read, except those of
+    /// the files `installed` has as required ones.
     pub fn read(
         host: &dyn Host,
         location: &PackLocation,
@@ -94,15 +94,13 @@ impl OptionalFiles {
         installed: &InstalledFiles,
     ) -> Result<Self> {
         let index = PackIndex::read(host, location, pack)?;
-        let unknown: Vec<_> = index
+        let unknown = index
             .metafiles()
             .filter(|file| !installed.has_required(file))
             .collect();
-        let metafiles = Metafile::read_all(host, location, &unknown)?;
 
-        let files = unknown
+        let files = Metafile::read_all(host, location, unknown)?
             .into_iter()
-            .zip(metafiles)
             .filter_map(|(file, metafile)| {
                 let option = metafile.choice()?;
                 Some(OptionalFile {

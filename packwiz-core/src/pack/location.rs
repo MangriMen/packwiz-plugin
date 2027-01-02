@@ -1,11 +1,8 @@
 //! Where the files of a pack are read from.
 
-use aether_core_plugin_api::v0::ImportSourceDto;
+use aether_core_plugin_api::v0::{HttpResponseDto, ImportSourceDto};
 
-use crate::{
-    Result, ResultExt,
-    host::{Host, HttpAnswer},
-};
+use crate::{Result, ResultExt, host::Host};
 
 /// Where a file of the pack is: on the web, or in a folder the user granted the plugin.
 #[derive(Debug, PartialEq, Eq)]
@@ -74,7 +71,8 @@ impl PackLocation {
 }
 
 /// The body of an answer from `url`. A 404 page must never be parsed as a file of the pack.
-pub fn successful(url: &str, HttpAnswer { status, body }: HttpAnswer) -> Result<Vec<u8>> {
+pub fn successful(url: &str, response: HttpResponseDto) -> Result<Vec<u8>> {
+    let HttpResponseDto { status, body, .. } = response;
     if (200..300).contains(&status) {
         Ok(body)
     } else {

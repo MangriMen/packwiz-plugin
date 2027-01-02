@@ -12,7 +12,7 @@ use aether_core_plugin_pdk::{
     },
     host,
 };
-use packwiz_core::{Content, Error, Host, HttpAnswer, LogLevel, Result};
+use packwiz_core::{Content, Error, Host, LogLevel, Result};
 
 /// The launcher keeps its downloads in `/cache` too, so the plugin's files are in a folder apart.
 const CACHE: &str = "/cache/pack-files";
@@ -28,14 +28,18 @@ impl Host for Launcher {
         pdk::plugin_id().map_err(error)
     }
 
-    fn http_get(&self, url: &str) -> Result<HttpAnswer> {
-        answer(host::http_get(get(url)))
+    fn http_get(&self, url: &str) -> Result<HttpResponseDto> {
+        host::http_get(get(url)).map_err(error)
     }
 
-    fn http_get_many(&self, urls: &[String]) -> Result<Vec<Result<HttpAnswer>>> {
-        host::http_get_many(urls.iter().map(|url| get(url)).collect())
-            .map(|responses| responses.into_iter().map(answer).collect())
-            .map_err(error)
+    fn http_get_many(&self, urls: &[String]) -> Result<Vec<Result<HttpResponseDto>>> {
+        let responses =
+            host::http_get_many(urls.iter().map(|url| get(url)).collect()).map_err(error)?;
+
+        Ok(responses
+            .into_iter()
+            .map(|response| response.map_err(error))
+            .collect())
     }
 
     fn read_cache(&self, name: &str) -> Option<Vec<u8>> {
@@ -138,12 +142,6 @@ fn get(url: &str) -> HttpRequestDto {
         url: url.to_owned(),
         headers: HashMap::new(),
     }
-}
-
-fn answer(response: pdk::Result<HttpResponseDto>) -> Result<HttpAnswer> {
-    response
-        .map(|HttpResponseDto { status, body, .. }| HttpAnswer { status, body })
-        .map_err(error)
 }
 
 fn contents(instance_id: &str, paths: Vec<String>) -> ChangeContentsParamsDto {
