@@ -9,10 +9,10 @@ use std::collections::HashSet;
 use crate::{
     Result, ResultExt,
     host::{Content, Host},
-    pack::PackLocation,
+    pack::{Metafile, PackLocation},
 };
 
-use super::record::{InstalledFiles, download_location};
+use super::record::InstalledFiles;
 
 pub struct DisabledContents<'a> {
     host: &'a dyn Host,
@@ -21,12 +21,16 @@ pub struct DisabledContents<'a> {
 }
 
 impl<'a> DisabledContents<'a> {
-    /// `None` when nothing is disabled.
-    pub fn enable(host: &'a dyn Host, instance_id: &'a str) -> Result<Option<Self>> {
-        let paths: Vec<String> = list_contents(host, instance_id)?
-            .into_iter()
+    /// `contents` are those of the instance. `None` when nothing is disabled.
+    pub fn enable(
+        host: &'a dyn Host,
+        instance_id: &'a str,
+        contents: &[Content],
+    ) -> Result<Option<Self>> {
+        let paths: Vec<String> = contents
+            .iter()
             .filter(|content| content.disabled)
-            .map(|content| content.path)
+            .map(|content| content.path.clone())
             .collect();
 
         if paths.is_empty() {
@@ -57,12 +61,7 @@ impl<'a> DisabledContents<'a> {
         after: &InstalledFiles,
     ) -> Result<()> {
         // Without the list the contents are disabled under the names that are known.
-        let present: HashSet<String> = list_contents(self.host, self.instance_id)
-            .inspect_err(|e| self.host.warn(&e.to_string()))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|content| content.path)
-            .collect();
+        let present = present_contents(self.host, self.instance_id);
 
         let paths = self
             .paths
@@ -83,7 +82,17 @@ fn disable_contents(host: &dyn Host, instance_id: &str, paths: Vec<String>) -> R
         .context("Failed to disable contents")
 }
 
-fn list_contents(host: &dyn Host, instance_id: &str) -> Result<Vec<Content>> {
+/// The paths of the contents the instance has. None when they cannot be listed.
+pub fn present_contents(host: &dyn Host, instance_id: &str) -> HashSet<String> {
+    list_contents(host, instance_id)
+        .inspect_err(|e| host.warn(&e.to_string()))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|content| content.path)
+        .collect()
+}
+
+pub fn list_contents(host: &dyn Host, instance_id: &str) -> Result<Vec<Content>> {
     host.list_contents(instance_id)
         .context("Failed to list contents")
 }
@@ -91,7 +100,8 @@ fn list_contents(host: &dyn Host, instance_id: &str) -> Result<Vec<Content>> {
 fn location_in_pack(host: &dyn Host, pack: &PackLocation, entry: &str) -> Option<String> {
     pack.beside(entry)
         .read(host)
-        .and_then(|bytes| download_location(entry, &bytes))
+        .and_then(|bytes| Metafile::from_toml(entry, &bytes))
+        .map(|metafile| metafile.target(entry))
         .inspect_err(|e| host.warn(&format!("Can't tell the new name of {entry}: {e}")))
         .ok()
 }

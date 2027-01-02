@@ -1,6 +1,6 @@
 use std::fmt;
 
-use aether_core_plugin_api::v0::PluginFailureDto;
+use aether_core_plugin_api::v0::{ManualDownloadDto, PluginFailureDto};
 
 /// What the launcher is told of a failure: a message, and the host's own error when one is
 /// behind it. That one goes back unchanged, so a refused command or host reaches the user as
@@ -16,11 +16,24 @@ impl From<String> for Error {
             message,
             host: None,
             files_changed: false,
+            manual_downloads: Vec::new(),
         })
     }
 }
 
 impl Error {
+    /// The pack needs these files, and only the user can download them.
+    pub fn manual_downloads(files: Vec<ManualDownloadDto>) -> Self {
+        Self(PluginFailureDto {
+            message: "Some files of the pack have to be downloaded by hand: their authors do not \
+                      let programs do it"
+                .to_owned(),
+            host: None,
+            files_changed: false,
+            manual_downloads: files,
+        })
+    }
+
     /// The same error of an update that may have left the instance with files that cannot be
     /// played with the game it runs. The launcher does not start it until an update succeeds.
     pub fn with_files_changed(self) -> Self {
@@ -74,6 +87,7 @@ mod tests {
             message: host.to_string(),
             host: Some(host.clone()),
             files_changed: false,
+            manual_downloads: Vec::new(),
         }));
 
         let Error(failure) = result.context("reading").context("updating").unwrap_err();

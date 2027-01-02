@@ -98,7 +98,7 @@ fn handlers(capabilities: &Value) -> BTreeSet<String> {
 
     let own = all("importers")
         .chain(all("updaters"))
-        .map(|capability| &capability["handler"]);
+        .flat_map(|capability| [&capability["handler"], &capability["listOptionalFiles"]]);
     let of_providers = all("contentProviders")
         .filter_map(|provider| provider["handlers"].as_object())
         .flat_map(|handlers| handlers.values());
@@ -145,7 +145,7 @@ mod tests {
     fn should_refuse_a_handler_that_is_not_exported() {
         let capabilities = json!({
             "importers": [
-                { "id": "i", "name": "I", "handler": "import" }
+                { "id": "i", "name": "I", "handler": "import", "listOptionalFiles": "list" }
             ],
             "updaters": [{ "id": "u", "name": "U", "handler": "update" }],
             "contentProviders": [{
@@ -156,10 +156,10 @@ mod tests {
         });
         let check = |exports: &[&str]| interface(&[], exports).check_handlers(&capabilities);
 
-        assert!(check(&["import", "update", "search", "get", "new", "other"]).is_ok());
+        assert!(check(&["import", "list", "update", "search", "get", "new", "other"]).is_ok());
 
         let error = check(&["update", "search"]).unwrap_err().to_string();
-        assert!(error.ends_with(": get, import, new"), "{error}");
+        assert!(error.ends_with(": get, import, list, new"), "{error}");
 
         for none in [json!({}), json!({ "importers": null, "updaters": [] })] {
             assert!(interface(&[], &[]).check_handlers(&none).is_ok());
