@@ -7,4 +7,4 @@ mod record;
 
 pub use command::{command, succeeded};
 pub use disabled::DisabledContents;
-pub use record::{InstalledFiles, start_record};
+pub use record::InstalledFiles;

@@ -15,7 +15,14 @@ pub enum PackLocation {
 impl PackLocation {
     /// From the `pack_path` of the settings, which is [`PackLocation::as_str`] of the import.
     pub fn from_pack_path(path: &str) -> Self {
-        if path.starts_with("http://") || path.starts_with("https://") {
+        // A URL the user typed is kept as typed, `HTTPS://` too.
+        let is_url = path.split_once("://").is_some_and(|(scheme, _)| {
+            ["http", "https"]
+                .iter()
+                .any(|known| scheme.eq_ignore_ascii_case(known))
+        });
+
+        if is_url {
             Self::Url(path.to_owned())
         } else {
             Self::File(path.to_owned())
@@ -103,10 +110,12 @@ mod tests {
     fn should_read_a_url_from_the_web_and_a_path_from_the_disk() {
         let host = FakeHost::default();
         host.put_on_web("https://a.b/pack.toml", "web");
+        host.put_on_web("HTTPS://a.b/pack.toml", "web");
         host.put_on_disk("/mnt/d/pack.toml", "disk");
         let read = |path: &str| PackLocation::from_pack_path(path).read(&host);
 
         assert_eq!(read("https://a.b/pack.toml").unwrap(), b"web");
+        assert_eq!(read("HTTPS://a.b/pack.toml").unwrap(), b"web");
         assert_eq!(read("/mnt/d/pack.toml").unwrap(), b"disk");
         assert!(read("/mnt/d/other.toml").is_err());
     }

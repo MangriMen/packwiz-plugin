@@ -9,6 +9,7 @@ use aether_core_plugin_api::v0::{
 use crate::{
     Error, Result,
     host::{Content, Host, LogLevel},
+    pack::{PackLocation, PackwizPack},
 };
 
 pub const INSTANCE: &str = "one";
@@ -33,7 +34,8 @@ pub struct FakeHost {
     pub commands: RefCell<Vec<CommandDto>>,
     /// The messages logged as errors.
     pub errors: RefCell<Vec<String>>,
-    /// What a command does and answers.
+    /// What a command does and answers. By default it does nothing and succeeds, as the installer
+    /// does when the user skips the update.
     pub installer: Box<Installer>,
     pub plugin_dir: String,
     pub has_java: bool,
@@ -83,6 +85,16 @@ impl FakeHost {
 
     pub fn put_in_instance(&self, path: &str, bytes: impl AsRef<[u8]>) {
         put(&self.files, path, bytes);
+    }
+
+    /// What the installer writes when it is done: the pack at `url` and where its files are.
+    pub fn record_pack(&self, url: &str, files: &str) {
+        let pack = PackwizPack::read(self, &PackLocation::Url(url.to_owned())).unwrap();
+        let hash = format!(r#"{{"type": "sha256", "value": "{}"}}"#, pack.sha256);
+        self.put_in_instance(
+            RECORD,
+            format!(r#"{{"packFileHash": {hash}, "cachedFiles": {files}}}"#),
+        );
     }
 
     pub fn put_content(&self, path: &str, disabled: bool) {

@@ -18,19 +18,6 @@ pub fn record_path(host: &dyn Host, instance_id: &str) -> Result<String> {
     Ok(format!("{}/{FILE_NAME}", plugin_folder(host, instance_id)?))
 }
 
-/// Start the record of a new instance, which the installer fills in.
-///
-/// An instance of a plugin that kept the record elsewhere is told by having none. This one has to
-/// have it also when its first installation does not finish.
-pub fn start_record(host: &dyn Host, instance_id: &str) -> Result<()> {
-    host.write_instance_file(
-        instance_id,
-        &record_path(host, instance_id)?,
-        b"{}".to_vec(),
-    )
-    .context(format!("Failed to write {FILE_NAME}"))
-}
-
 /// The entries of the pack's index and where the file of each one went.
 ///
 /// An entry is the file itself, or the `.pw.toml` that says what to download. The name of a
@@ -39,9 +26,13 @@ pub fn start_record(host: &dyn Host, instance_id: &str) -> Result<()> {
 pub struct InstalledFiles {
     #[serde(rename = "cachedFiles", default)]
     files: BTreeMap<String, InstalledFile>,
-    /// Of the `pack.toml` that was installed last. Absent before the first installation finished.
+    /// Of the `pack.toml` that was installed last. Absent before the first installation finished,
+    /// and when the user went on past files that failed to download.
     #[serde(rename = "packFileHash")]
     pack: Option<FileHash>,
+    /// The record as it was read.
+    #[serde(skip)]
+    bytes: Vec<u8>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +50,24 @@ struct InstalledFile {
 }
 
 impl InstalledFiles {
+    /// Start the record of a new instance, which the installer fills in.
+    ///
+    /// An instance of a plugin that kept the record elsewhere is told by having none. This one has
+    /// to have it also when its first installation does not finish.
+    pub fn start(host: &dyn Host, instance_id: &str) -> Result<Self> {
+        let bytes = b"{}".to_vec();
+        host.write_instance_file(instance_id, &record_path(host, instance_id)?, bytes.clone())
+            .context(format!("Failed to write {FILE_NAME}"))?;
+
+        Self::from_json(bytes)
+    }
+
+    fn from_json(bytes: Vec<u8>) -> Result<Self> {
+        let record: Self = parse::json(FILE_NAME, &bytes)?;
+
+        Ok(Self { bytes, ..record })
+    }
+
     /// Without the record the installer takes the update for the first installation, and leaves
     /// the old version of every mod beside the new one. So a missing record is an error, and it
     /// says what to do: the user can reach the old place of the record, the plugin cannot.
@@ -66,7 +75,7 @@ impl InstalledFiles {
         let folder = plugin_folder(host, instance_id)?;
 
         match host.read_instance_file(instance_id, &format!("{folder}/{FILE_NAME}")) {
-            Ok(bytes) => parse::json(FILE_NAME, &bytes),
+            Ok(bytes) => Self::from_json(bytes),
             Err(e) if matches!(e.0.host, Some(HostError::NotFound { .. })) => Err(format!(
                 "This instance was installed by an older version of the plugin. Move \
                  `{FILE_NAME}` from the instance folder to `{folder}/` inside it, then update \
@@ -83,6 +92,15 @@ impl InstalledFiles {
         self.pack.as_ref().is_some_and(|hash| {
             hash.algorithm == "sha256" && hash.value.eq_ignore_ascii_case(&pack.sha256)
         })
+    }
+
+    pub fn names_no_pack(&self) -> bool {
+        self.pack.is_none()
+    }
+
+    /// Whether the installer has written nothing between the two.
+    pub fn is_unchanged_since(&self, before: &Self) -> bool {
+        self.bytes == before.bytes
     }
 
     fn entry_at(&self, path: &str) -> Option<&str> {
@@ -190,7 +208,7 @@ mod tests {
                     (entry.to_owned(), InstalledFile { location })
                 })
                 .collect(),
-            pack: None,
+            ..InstalledFiles::default()
         }
     }
 
@@ -224,11 +242,12 @@ mod tests {
     fn should_know_of_no_files_in_a_new_instance() {
         let host = FakeHost::default();
 
-        start_record(&host, INSTANCE).unwrap();
+        let started = InstalledFiles::start(&host, INSTANCE).unwrap();
 
         let installed = InstalledFiles::load(&host, INSTANCE).unwrap();
         assert!(installed.files.is_empty());
-        assert!(installed.pack.is_none());
+        assert!(installed.names_no_pack());
+        assert!(installed.is_unchanged_since(&started));
     }
 
     #[test]

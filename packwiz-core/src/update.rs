@@ -39,7 +39,7 @@ pub fn update_before_launch(
     // Worlds cannot be taken back to an older Minecraft, so the move is the user's to start.
     if is_another_game(current, &game) {
         host.info(&format!(
-            "Pack of instance {instance_id} has moved to another game, not updating on a launch"
+            "Pack of instance {instance_id} is for another game, not updating on a launch"
         ));
         return Ok(Some(PackReportDto {
             waiting_game: Some(game),
@@ -52,7 +52,7 @@ pub fn update_before_launch(
 
 /// Another Minecraft or another loader: the mods of one do not run on the other. Those of another
 /// version of the same loader are taken to.
-fn is_another_game(current: &InstanceGameDto, game: &InstanceGameDto) -> bool {
+pub fn is_another_game(current: &InstanceGameDto, game: &InstanceGameDto) -> bool {
     current.game_version != game.game_version || current.mod_loader != game.mod_loader
 }
 
@@ -95,19 +95,16 @@ impl<'a> PackUpdate<'a> {
 
         let disabled = DisabledContents::enable(host, instance_id)?;
         let output = host.run_command(command);
-        let ran = !matches!(
-            &output,
-            Err(Error(failure)) if matches!(failure.host, Some(HostError::CommandNotApproved { .. }))
-        );
+        let ran = !output.as_ref().is_err_and(was_refused);
         let updated = output.and_then(|output| installer::succeeded(&output));
 
-        // Empty when it cannot be read: a file that changed its name cannot be followed then.
-        let after = InstalledFiles::load(host, instance_id)
-            .inspect_err(|e| host.warn(&format!("Can't tell what the pack installed: {e}")))
-            .unwrap_or_default();
+        let after = InstalledFiles::load(host, instance_id);
         // Also after a failed update: what the user disabled must not come back on because of it.
         let restored = disabled.map_or(Ok(()), |contents| {
-            contents.disable(&self.location, &self.installed, &after)
+            // Without the record a file that changed its name cannot be followed.
+            let unknown = InstalledFiles::default();
+            let after = after.as_ref().unwrap_or(&unknown);
+            contents.disable(&self.location, &self.installed, after)
         });
 
         // The installer's failure is the one to report: the other one may only follow from it.
@@ -122,29 +119,61 @@ impl<'a> PackUpdate<'a> {
             }
         })?;
 
-        // The mods are new, and nobody knows for which game.
-        let report = self.report(&after).map_err(Error::with_files_changed)?;
+        // Without an answer nobody knows which game the files are for now.
+        after
+            .and_then(|after| self.report(&after, changes_game))
+            .map_err(Error::with_files_changed)
+    }
+
+    /// What the instance has after the installer, which reads `pack.toml` by itself and may have
+    /// got another one than the plugin.
+    fn report(self, after: &InstalledFiles, changes_game: bool) -> Result<PackReportDto> {
+        let Self {
+            host, instance_id, ..
+        } = self;
+
+        let pack = if after.is_of(&self.pack) {
+            self.pack
+        } else if after.is_unchanged_since(&self.installed) {
+            // The user can skip the update in the installer's window, which is a success to it.
+            if changes_game {
+                return Err("The update of the pack to another game was not finished".into());
+            }
+            host.warn(&format!(
+                "Update of the pack in instance {instance_id} was skipped"
+            ));
+            return Ok(PackReportDto::default());
+        } else {
+            let pack = PackwizPack::read(host, &self.location)?;
+            if !after.names_no_pack() && !after.is_of(&pack) {
+                return Err("The pack changed while it was being installed".into());
+            }
+            pack
+        };
+
         host.info(&format!(
             "Pack in instance {instance_id} updated successfully!"
         ));
-
-        Ok(report)
-    }
-
-    /// The installer reads `pack.toml` by itself, and may have got a newer one than the plugin.
-    fn report(self, after: &InstalledFiles) -> Result<PackReportDto> {
-        let pack = if after.is_of(&self.pack) {
-            self.pack
-        } else {
-            PackwizPack::read(self.host, &self.location)?
-        };
-
         Ok(PackReportDto {
             game: Some(pack.game()?),
-            version_id: pack.version,
+            // Empty for a pack that names no version, as on an import: `None` keeps the old label.
+            version_id: Some(pack.version.unwrap_or_default()),
             waiting_game: None,
         })
     }
+}
+
+/// Whether the host refused to start the command. Its other errors may come after the start.
+fn was_refused(Error(failure): &Error) -> bool {
+    matches!(
+        failure.host,
+        Some(
+            HostError::CommandNotApproved { .. }
+                | HostError::AccessDenied { .. }
+                | HostError::InvalidArgument { .. }
+                | HostError::NotFound { .. }
+        )
+    )
 }
 
 #[cfg(test)]
@@ -159,8 +188,9 @@ mod tests {
     const NEW_LIB: &str = "mods/lib-2.jar";
     const OTHER: &str = "mods/other.jar";
 
-    fn record(lib: &str) -> String {
-        format!(r#"{{"cachedFiles": {{"mods/lib.pw.toml": {{"cachedLocation": "{lib}"}}}}}}"#)
+    /// Where the files of the pack are, as the record tells it.
+    fn files(lib: &str) -> String {
+        format!(r#"{{"mods/lib.pw.toml": {{"cachedLocation": "{lib}"}}}}"#)
     }
 
     fn pack(version: &str, minecraft: &str, loader: &str) -> String {
@@ -192,13 +222,19 @@ minecraft = "{minecraft}"
 
     /// An instance with the pack installed, `lib` disabled and `other` not.
     fn installed() -> FakeHost {
-        let host = FakeHost::default();
+        let host = FakeHost {
+            installer: Box::new(|host, _| {
+                host.record_pack(PACK_URL, &files(LIB));
+                Ok(exit(0))
+            }),
+            ..FakeHost::default()
+        };
         host.put_on_web(PACK_URL, pack("1", "1.20.1", "fabric = \"0.15.0\""));
         host.put_in_instance(
             SETTINGS,
             format!("pack_path = \"{PACK_URL}\"\nupdate_on_launch = true"),
         );
-        host.put_in_instance(RECORD, record(LIB));
+        host.record_pack(PACK_URL, &files(LIB));
         host.put_content(LIB, true);
         host.put_content(OTHER, false);
         host
@@ -271,7 +307,7 @@ minecraft = "{minecraft}"
         let mut host = installed();
         host.installer = Box::new(|host, _| {
             rename_lib(host);
-            host.put_in_instance(RECORD, record(NEW_LIB));
+            host.record_pack(PACK_URL, &files(NEW_LIB));
             Ok(exit(0))
         });
 
@@ -387,7 +423,7 @@ minecraft = "{minecraft}"
         }
         assert!(host.commands.borrow().is_empty());
 
-        host.put_in_instance(RECORD, record(LIB));
+        host.record_pack(PACK_URL, &files(LIB));
         run(&host).unwrap();
         assert_eq!(host.commands.borrow().len(), 1);
     }
@@ -428,17 +464,13 @@ minecraft = "{minecraft}"
 
     #[test]
     fn should_report_the_pack_the_installer_read() {
-        let old = PackwizPack::read(&installed(), &PackLocation::Url(PACK_URL.to_owned())).unwrap();
-        let record_of_old = format!(
-            r#"{{"packFileHash": {{"type": "sha256", "value": "{}"}}}}"#,
-            old.sha256
-        );
+        let newer = || pack("2", "1.21.1", "fabric = \"0.16.0\"");
 
         // The pack moved on after the installer was done: what it says now is not installed.
         let mut host = installed();
         host.installer = Box::new(move |host, _| {
-            host.put_in_instance(RECORD, &record_of_old);
-            host.put_on_web(PACK_URL, pack("2", "1.21.1", "fabric = \"0.16.0\""));
+            host.record_pack(PACK_URL, &files(NEW_LIB));
+            host.put_on_web(PACK_URL, newer());
             Ok(exit(0))
         });
         let report = run(&host).unwrap();
@@ -447,17 +479,53 @@ minecraft = "{minecraft}"
 
         // It moved on before the installer read it.
         let mut host = installed();
-        host.installer = Box::new(|host, _| {
-            host.put_in_instance(
-                RECORD,
-                r#"{"packFileHash": {"type": "sha256", "value": "00"}}"#,
-            );
-            host.put_on_web(PACK_URL, pack("2", "1.21.1", "fabric = \"0.16.0\""));
+        host.installer = Box::new(move |host, _| {
+            host.put_on_web(PACK_URL, newer());
+            host.record_pack(PACK_URL, &files(NEW_LIB));
             Ok(exit(0))
         });
         let report = run(&host).unwrap();
         assert_eq!(report.version_id.as_deref(), Some("2"));
         assert_eq!(words(report.game.as_ref()), "1.21.1 Fabric 0.16.0");
+
+        // Some files failed to download, and the user went on without them.
+        let mut host = installed();
+        host.put_on_web(PACK_URL, newer());
+        host.installer = Box::new(|host, _| {
+            host.put_in_instance(RECORD, r#"{"cachedFiles": {}}"#);
+            Ok(exit(0))
+        });
+        let report = run(&host).unwrap();
+        assert_eq!(words(report.game.as_ref()), "1.21.1 Fabric 0.16.0");
+    }
+
+    #[test]
+    fn should_report_nothing_when_the_user_skipped_the_update() {
+        let skipping = |pack: String| {
+            let mut host = installed();
+            host.put_on_web(PACK_URL, pack);
+            host.installer = Box::new(|_, _| Ok(exit(0)));
+            host
+        };
+
+        let report = run(&skipping(pack("2", "1.20.1", "fabric = \"0.16.0\""))).unwrap();
+        assert!(report.game.is_none());
+        assert!(report.version_id.is_none());
+
+        // The old files may be partly gone.
+        let host = skipping(pack("2", "1.21.1", "fabric = \"0.16.0\""));
+        assert!(files_changed(run(&host)));
+    }
+
+    #[test]
+    fn should_clear_the_label_when_the_pack_names_no_version() {
+        let host = installed();
+        host.put_on_web(
+            PACK_URL,
+            pack("2", "1.20.1", "fabric = \"0.15.0\"").replace("version = \"2\"", ""),
+        );
+
+        assert_eq!(run(&host).unwrap().version_id.as_deref(), Some(""));
     }
 
     #[test]
@@ -497,10 +565,21 @@ minecraft = "{minecraft}"
     fn should_say_that_files_changed_when_the_game_of_the_new_mods_is_not_known() {
         let mut host = installed();
         host.installer = Box::new(|host, _| {
+            host.put_in_instance(RECORD, "{}");
             host.web.borrow_mut().remove(PACK_URL);
             Ok(exit(0))
         });
+        assert!(files_changed(run(&host)));
 
+        // Of neither the pack before the installer nor the one after it.
+        let mut host = installed();
+        host.installer = Box::new(|host, _| {
+            host.put_in_instance(
+                RECORD,
+                r#"{"packFileHash": {"type": "sha256", "value": "00"}}"#,
+            );
+            Ok(exit(0))
+        });
         assert!(files_changed(run(&host)));
     }
 

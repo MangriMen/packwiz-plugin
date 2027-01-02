@@ -7,10 +7,10 @@ use aether_core_plugin_api::v0::{
 use crate::{
     Result,
     host::{Host, LogLevel},
-    installer::{self, InstalledFiles},
+    installer::InstalledFiles,
     pack::{PackLocation, PackwizPack},
     settings::PackwizSettings,
-    update::PackUpdate,
+    update::{PackUpdate, is_another_game},
 };
 
 /// The importer and the updater in `capabilities.json`.
@@ -31,7 +31,7 @@ pub fn import(host: &dyn Host, params: &PluginImportInstanceDto) -> Result<()> {
     host.debug(&format!("Instance created: {instance_id}"));
 
     // Before the settings: an instance with them and without the record is taken for an old one.
-    installer::start_record(host, &instance_id)?;
+    let installed = InstalledFiles::start(host, &instance_id)?;
 
     let settings = PackwizSettings {
         pack_path: location.as_str().to_owned(),
@@ -40,15 +40,25 @@ pub fn import(host: &dyn Host, params: &PluginImportInstanceDto) -> Result<()> {
     settings.save(host, &instance_id)?;
     host.debug(&format!("Pack settings saved: {settings:?}"));
 
-    // The report has nowhere to go: an importer answers nothing.
-    PackUpdate {
+    let report = PackUpdate {
         host,
         instance_id: &instance_id,
         location,
         pack,
-        installed: InstalledFiles::default(),
+        installed,
     }
     .install(&game)?;
+
+    // An importer cannot tell the launcher of a new game, as an updater does.
+    if report
+        .game
+        .is_some_and(|installed| is_another_game(&game, &installed))
+    {
+        return Err(
+            "The pack moved to another game while it was being installed. Update the instance."
+                .into(),
+        );
+    }
     host.debug("Import completed successfully");
 
     Ok(())
@@ -179,6 +189,21 @@ neoforge = "20.4.237"
             .and_then(|pack| pack.game())
             .unwrap();
         assert!(update(&host, INSTANCE, &game).is_ok());
+    }
+
+    #[test]
+    fn should_fail_when_the_pack_moved_to_another_game_meanwhile() {
+        let mut host = FakeHost::default();
+        host.put_on_web(URL, PACK);
+        host.installer = Box::new(|host, _| {
+            host.put_on_web(URL, PACK.replace("1.20.4", "1.21.1"));
+            host.record_pack(URL, "{}");
+            Ok(exit(0))
+        });
+
+        let error = import(&host, &url()).unwrap_err().to_string();
+
+        assert!(error.contains("moved to another game"), "{error}");
     }
 
     #[test]
