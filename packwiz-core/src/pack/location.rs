@@ -84,6 +84,10 @@ impl From<&ImportSourceDto> for PackLocation {
     fn from(source: &ImportSourceDto) -> Self {
         match source {
             ImportSourceDto::Url { url } => Self::Url(url.clone()),
+            // The launcher asks for the folder of the pack, and a path may also be typed.
+            ImportSourceDto::File { path } if !path.ends_with(".toml") => {
+                Self::File(format!("{}/pack.toml", path.trim_end_matches('/')))
+            }
             ImportSourceDto::File { path } => Self::File(path.clone()),
         }
     }
@@ -141,6 +145,16 @@ mod tests {
         assert_eq!(read("HTTPS://a.b/pack.toml").unwrap(), b"web");
         assert_eq!(read("/mnt/d/pack.toml").unwrap(), b"disk");
         assert!(read("/mnt/d/other.toml").is_err());
+    }
+
+    #[test]
+    fn should_find_the_pack_in_a_picked_folder() {
+        for picked in ["/mnt/d/пак", "/mnt/d/пак/", "/mnt/d/пак/pack.toml"] {
+            let source = ImportSourceDto::File {
+                path: picked.to_owned(),
+            };
+            assert_eq!(PackLocation::from(&source).as_str(), "/mnt/d/пак/pack.toml");
+        }
     }
 
     #[test]
