@@ -21,12 +21,16 @@ pub struct DisabledContents<'a> {
 }
 
 impl<'a> DisabledContents<'a> {
-    /// `None` when nothing is disabled.
-    pub fn enable(host: &'a dyn Host, instance_id: &'a str) -> Result<Option<Self>> {
-        let paths: Vec<String> = list_contents(host, instance_id)?
-            .into_iter()
+    /// `contents` are those of the instance. `None` when nothing is disabled.
+    pub fn enable(
+        host: &'a dyn Host,
+        instance_id: &'a str,
+        contents: &[Content],
+    ) -> Result<Option<Self>> {
+        let paths: Vec<String> = contents
+            .iter()
             .filter(|content| content.disabled)
-            .map(|content| content.path)
+            .map(|content| content.path.clone())
             .collect();
 
         if paths.is_empty() {
@@ -88,7 +92,7 @@ pub fn present_contents(host: &dyn Host, instance_id: &str) -> HashSet<String> {
         .collect()
 }
 
-fn list_contents(host: &dyn Host, instance_id: &str) -> Result<Vec<Content>> {
+pub fn list_contents(host: &dyn Host, instance_id: &str) -> Result<Vec<Content>> {
     host.list_contents(instance_id)
         .context("Failed to list contents")
 }

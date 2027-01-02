@@ -8,7 +8,7 @@ mod output;
 mod record;
 
 pub use command::command;
-pub use disabled::{DisabledContents, present_contents};
+pub use disabled::{DisabledContents, list_contents, present_contents};
 pub use manual::manual_downloads;
 pub use output::{printed, succeeded};
 pub use record::InstalledFiles;

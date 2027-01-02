@@ -22,7 +22,11 @@ pub fn succeeded(output: &OutputDto) -> Result<()> {
 
     let message = match (output.exit_code, reason(output)) {
         (Some(_), Some(reason)) => format!("packwiz-installer: {reason}"),
-        (Some(code), None) => format!("packwiz-installer exited with code {code}"),
+        // As when somebody ended it: the last line at least tells how far it got.
+        (Some(code), None) => match last_line(&text(&output.stdout)) {
+            Some(line) => format!("packwiz-installer exited with code {code} after \"{line}\""),
+            None => format!("packwiz-installer exited with code {code}"),
+        },
         (None, _) => "packwiz-installer was killed".to_owned(),
     };
     Err(cut(&message, MESSAGE_LIMIT).into_owned().into())
@@ -62,15 +66,12 @@ fn reason(output: &OutputDto) -> Option<String> {
 
     match (what, why) {
         (Some(what), Some(why)) => Some(format!("{what}: {why}")),
-        // The last line is not in the words of v0.5.14, but it may still tell something.
-        (what, why) => what.or(why).or_else(|| {
-            stdout
-                .lines()
-                .map(str::trim)
-                .rfind(|line| !line.is_empty())
-                .map(str::to_owned)
-        }),
+        (what, why) => what.or(why),
     }
+}
+
+fn last_line(stdout: &str) -> Option<&str> {
+    stdout.lines().map(str::trim).rfind(|line| !line.is_empty())
 }
 
 fn fatal_step(stdout: &str) -> Option<String> {
@@ -192,7 +193,7 @@ mod tests {
         assert_eq!(message(&exit(1)), "packwiz-installer exited with code 1");
         assert_eq!(
             message(&output_of("out\n\n", " \n")),
-            "packwiz-installer: out"
+            "packwiz-installer exited with code 1 after \"out\""
         );
         assert_eq!(
             message(&output_of("out", "Error: Could not create the JVM.\n")),

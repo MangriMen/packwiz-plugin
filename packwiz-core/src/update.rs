@@ -8,7 +8,7 @@ use aether_core_plugin_api::v0::{
 
 use crate::{
     Error, Result,
-    host::Host,
+    host::{Content, Host},
     installer::{self, DisabledContents, InstalledFiles},
     optional::OptionalFiles,
     pack::{PackLocation, PackwizPack},
@@ -182,24 +182,27 @@ impl<'a> PackUpdate<'a> {
     }
 
     /// The record after an installer that did not finish: it writes its own at the very end.
-    fn record_of_failure(&self, ran: bool) -> InstalledFiles {
+    /// `before` are the contents the instance had before that run.
+    fn record_of_failure(&self, before: &[Content]) -> InstalledFiles {
         let mut record = self.installed.clone();
         let Some(optional) = &self.optional else {
             return record;
         };
 
-        let present = if ran {
-            installer::present_contents(self.host, self.instance_id)
-        } else {
-            HashSet::new()
-        };
+        // A file that was there before may be the user's own, and one in the record is deleted
+        // when the pack drops it.
+        let before: HashSet<&str> = before.iter().map(|content| content.path.as_str()).collect();
+        let present = installer::present_contents(self.host, self.instance_id);
+        for (entry, target) in &optional.targets {
+            if present.contains(target) && !before.contains(target.as_str()) {
+                record.note_left(entry, target, &present);
+            }
+        }
+
         for file in &optional.files {
             // The user was not told of the other ones, so they stay new.
             if let Some(&take) = self.choices.get(file.id()) {
                 record.choose(&file.file, take);
-            }
-            if present.contains(&file.target) {
-                record.note_left(&file.file, &file.target);
             }
         }
         record
@@ -210,7 +213,8 @@ impl<'a> PackUpdate<'a> {
         let (host, instance_id) = (self.host, self.instance_id);
         let command = installer::command(host, instance_id, self.location.as_str())?;
 
-        let disabled = DisabledContents::enable(host, instance_id)?;
+        let before = installer::list_contents(host, instance_id)?;
+        let disabled = DisabledContents::enable(host, instance_id, &before)?;
         let record = self.record_to_install();
         let saved = if record == self.installed {
             Ok(())
@@ -226,7 +230,7 @@ impl<'a> PackUpdate<'a> {
         let updated = output.and_then(|output| self.check(&output));
 
         if updated.is_err() {
-            let left = self.record_of_failure(ran);
+            let left = self.record_of_failure(&before);
             if left != record
                 && let Err(e) = left.save(host, instance_id)
             {
@@ -848,29 +852,36 @@ mod tests {
     }
 
     #[test]
-    fn should_note_an_optional_file_that_a_failed_run_left() {
+    fn should_note_the_files_that_a_failed_run_left() {
+        const OWN: &str = "mods/own.pw.toml";
         let location =
-            |host: &FakeHost| host.record()["cachedFiles"][MAP]["cachedLocation"].clone();
+            |host: &FakeHost, id: &str| host.record()["cachedFiles"][id]["cachedLocation"].clone();
 
         let mut host = before_options();
+        host.record_pack(&files(LIB));
+        host.put_content(LIB, false);
+        // The user has a file by the name of one of the pack.
+        host.put_content("mods/own.jar", false);
+        host.publish(&FakePack {
+            version: "2",
+            files: vec![
+                ("mods/lib.pw.toml", required("Lib", "lib-2.jar")),
+                (MAP, optional("Map", "map.jar", true)),
+                (OWN, optional("Own", "own.jar", false)),
+            ],
+            ..FakePack::default()
+        });
         host.installer = Box::new(|host, _| {
+            rename_lib(host);
             host.put_content("mods/map.jar", false);
             Ok(exit(1))
         });
-        launch(&host).unwrap_err();
-        assert_eq!(location(&host), "mods/map.jar");
 
-        // A file the user has by this name is not the installer's.
-        let mut host = before_options();
-        host.put_content("mods/map.jar", false);
-        host.installer = Box::new(|_, _| {
-            Err(host_error(HostError::CommandNotApproved {
-                reason: CommandRefusalDto::Denied,
-                message: "denied".to_owned(),
-            }))
-        });
         launch(&host).unwrap_err();
-        assert_eq!(location(&host), Value::Null);
+
+        assert_eq!(location(&host, "mods/lib.pw.toml"), NEW_LIB);
+        assert_eq!(location(&host, MAP), "mods/map.jar");
+        assert_eq!(location(&host, OWN), Value::Null);
     }
 
     #[test]
@@ -910,17 +921,38 @@ mod tests {
         assert_eq!(taken(&host, MAP), false);
         assert_eq!(taken(&host, LIGHT), false);
 
-        // The choice is not lost when the new pack cannot be read.
-        let mut host = FakeHost::with_instance();
-        declined(&host);
-        host.installer = Box::new(|host, _| {
+        // When that fails, the choice is not lost, and what nobody chose does not become one.
+        let after_first_run: [fn(&FakeHost); 2] = [
+            |host| {
+                host.web.borrow_mut().remove(PACK_URL);
+            },
+            |_| {},
+        ];
+        for then in after_first_run {
+            let mut host = FakeHost::with_instance();
+            declined(&host);
+            host.installer = Box::new(move |host, _| {
+                if host.commands.borrow().is_empty() {
+                    host.publish(&with_options("2"));
+                    take_all(host);
+                    then(host);
+                    Ok(exit(0))
+                } else {
+                    Err(host_error(HostError::CommandNotApproved {
+                        reason: CommandRefusalDto::Denied,
+                        message: "denied".to_owned(),
+                    }))
+                }
+            });
+            assert!(files_changed(launch(&host)));
+            assert_eq!(taken(&host, MAP), false);
+            assert_eq!(taken(&host, LIGHT), Value::Null);
+
             host.publish(&with_options("2"));
-            take_all(host);
-            host.web.borrow_mut().remove(PACK_URL);
-            Ok(exit(0))
-        });
-        assert!(files_changed(launch(&host)));
-        assert_eq!(taken(&host, MAP), false);
+            host.installer = FakeHost::default().installer;
+            assert_eq!(launch(&host).unwrap().unwrap().optional_to_choose, 1);
+            assert_eq!(taken(&host, LIGHT), false);
+        }
     }
 
     #[test]

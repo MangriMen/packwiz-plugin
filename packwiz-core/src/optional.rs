@@ -64,6 +64,9 @@ pub fn list_optional_files(
 pub struct OptionalFiles {
     pub index: PackIndex,
     pub files: Vec<OptionalFile>,
+    /// Where each file whose metafile was read goes in the instance, by its entry in the index.
+    /// The required ones are here too: an update may bring any of them.
+    pub targets: Vec<(String, String)>,
 }
 
 pub struct OptionalFile {
@@ -72,8 +75,6 @@ pub struct OptionalFile {
     description: Option<String>,
     /// Whether the pack takes it unless the user changes that.
     pub default: bool,
-    /// Where it goes in the instance.
-    pub target: String,
 }
 
 impl OptionalFile {
@@ -99,21 +100,30 @@ impl OptionalFiles {
             .filter(|file| !installed.has_required(file))
             .collect();
 
-        let files = Metafile::read_all(host, location, unknown)?
+        let metafiles = Metafile::read_all(host, location, unknown)?;
+        let targets = metafiles
+            .iter()
+            .map(|(file, metafile)| (file.path.clone(), file.target(metafile)))
+            .collect();
+
+        let files = metafiles
             .into_iter()
             .filter_map(|(file, metafile)| {
                 let option = metafile.choice()?;
                 Some(OptionalFile {
                     description: option.description.clone(),
                     default: option.default,
-                    target: file.target(&metafile),
                     file: file.clone(),
                     name: metafile.name,
                 })
             })
             .collect();
 
-        Ok(Self { index, files })
+        Ok(Self {
+            index,
+            files,
+            targets,
+        })
     }
 
     /// How many of them are not among `choices`.

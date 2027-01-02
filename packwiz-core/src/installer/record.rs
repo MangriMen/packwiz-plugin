@@ -145,11 +145,19 @@ impl InstalledFiles {
         self.set_choice(&file.path, take);
     }
 
-    /// Put `choices` back over what the installer made of them, in the files it knows as optional.
+    /// Put `choices` back over what the installer made of them. An optional file that is not among
+    /// them was taken without anybody's choice, and is new again.
     pub fn restore_choices(&mut self, choices: &BTreeMap<String, bool>) {
         for id in self.choices().into_keys() {
             if let Some(&take) = choices.get(&id) {
                 self.set_choice(&id, take);
+            } else if let Some(file) = self.files.get_mut(&id) {
+                *file = InstalledFile {
+                    location: file.location.take(),
+                    ..InstalledFile::default()
+                };
+                self.pack_hash = None;
+                self.index_hash = None;
             }
         }
     }
@@ -168,15 +176,19 @@ impl InstalledFiles {
         }
     }
 
-    /// Note that a run that did not finish had already put the optional `file` at `location`. The
-    /// installer deletes only what is in the record, so the file would stay when it is not chosen
-    /// the next time.
-    pub fn note_left(&mut self, file: &IndexFile, location: &str) {
-        self.files
-            .entry(file.path.clone())
-            .or_default()
+    /// Note that a run that did not finish had already put the file of `entry` at `location`. The
+    /// installer deletes only what is in the record, so the file would stay beside its next
+    /// version, or when the user does not want it. `present` are the contents after that run.
+    pub fn note_left(&mut self, entry: &str, location: &str, present: &HashSet<String>) {
+        let file = self.files.entry(entry.to_owned()).or_default();
+
+        let has_old_file = file
             .location
-            .get_or_insert_with(|| location.to_owned());
+            .as_ref()
+            .is_some_and(|old| present.contains(old));
+        if !has_old_file {
+            file.location = Some(location.to_owned());
+        }
     }
 
     /// Forget the files that are neither installed nor in the pack any more. The installer keeps
@@ -446,14 +458,39 @@ mod tests {
 
     #[test]
     fn should_note_a_file_left_by_a_run_that_did_not_finish() {
-        let mut files = record(&[(LIB, OLD)]);
+        let noted = |in_instance: &[&str]| {
+            let mut files = record(&[(LIB, OLD)]);
+            files.note_left(LIB, NEW, &present(in_instance));
+            files.location_of(LIB).unwrap().to_owned()
+        };
+        assert_eq!(noted(&[NEW]), NEW);
+        // Only one of the two can be noted, and the old one is the installer's for certain.
+        assert_eq!(noted(&[OLD, NEW]), OLD);
 
-        files.note_left(&index_file(LIB, "00"), NEW);
-        files.note_left(&index_file("mods/map.pw.toml", "00"), "mods/map.jar");
-
-        assert_eq!(files.location_of(LIB), Some(OLD));
-        assert_eq!(files.location_of("mods/map.pw.toml"), Some("mods/map.jar"));
+        let mut files = record(&[]);
+        files.note_left(LIB, NEW, &present(&[NEW]));
+        assert_eq!(files.location_of(LIB), Some(NEW));
         assert!(files.choices().is_empty());
+    }
+
+    #[test]
+    fn should_make_a_file_new_again_that_nobody_chose() {
+        let hash = json!({ "type": "sha256", "value": "00" });
+        let taken = json!({
+            "hash": hash, "isOptional": true, "optionValue": true, "cachedLocation": "a.jar"
+        });
+        let mut record = from_json(json!({
+            "packFileHash": hash,
+            "indexFileHash": hash,
+            "cachedFiles": { "asked": taken, "new": taken }
+        }));
+
+        record.restore_choices(&BTreeMap::from([("asked".to_owned(), true)]));
+
+        assert_eq!(
+            json(&record),
+            json!({ "cachedFiles": { "asked": taken, "new": { "cachedLocation": "a.jar" } } })
+        );
     }
 
     #[test]

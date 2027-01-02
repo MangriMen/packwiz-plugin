@@ -12,7 +12,9 @@ aether-core-plugin-pdk = { git = "https://github.com/MangriMen/aether.git", vers
 aether-core-plugin-api = { git = "https://github.com/MangriMen/aether.git" }
 
 [profile.release]
-opt-level = "z"
+# Not for size: the launcher gives a call a limited number of instructions, and a big pack has
+# thousands of files to read through.
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
