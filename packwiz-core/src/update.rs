@@ -145,7 +145,13 @@ impl<'a> PackUpdate<'a> {
             return Ok(PackReportDto::default());
         } else {
             let pack = PackwizPack::read(host, &self.location)?;
-            if !after.names_no_pack() && !after.is_of(&pack) {
+            // A record that names no pack leaves both reads possible: fine while they agree.
+            let is_known = if after.names_no_pack() {
+                !is_another_game(&self.pack.game()?, &pack.game()?)
+            } else {
+                after.is_of(&pack)
+            };
+            if !is_known {
                 return Err("The pack changed while it was being installed".into());
             }
             pack
@@ -499,6 +505,19 @@ minecraft = "{minecraft}"
         assert_eq!(words(report.game.as_ref()), "1.21.1 Fabric 0.16.0");
     }
 
+    /// As after an update that did all but disable again what the user had disabled.
+    #[test]
+    fn should_report_the_pack_that_is_installed_already() {
+        let mut host = installed();
+        host.put_on_web(PACK_URL, pack("2", "1.21.1", "fabric = \"0.16.0\""));
+        host.record_pack(PACK_URL, &files(LIB));
+        host.installer = Box::new(|_, _| Ok(exit(0)));
+
+        let report = run(&host).unwrap();
+
+        assert_eq!(words(report.game.as_ref()), "1.21.1 Fabric 0.16.0");
+    }
+
     #[test]
     fn should_report_nothing_when_the_user_skipped_the_update() {
         let skipping = |pack: String| {
@@ -567,6 +586,15 @@ minecraft = "{minecraft}"
         host.installer = Box::new(|host, _| {
             host.put_in_instance(RECORD, "{}");
             host.web.borrow_mut().remove(PACK_URL);
+            Ok(exit(0))
+        });
+        assert!(files_changed(run(&host)));
+
+        // Some files failed to download, and the pack moved on: the mods are of either game.
+        let mut host = installed();
+        host.installer = Box::new(|host, _| {
+            host.put_in_instance(RECORD, "{}");
+            host.put_on_web(PACK_URL, pack("2", "1.21.1", "fabric = \"0.16.0\""));
             Ok(exit(0))
         });
         assert!(files_changed(run(&host)));

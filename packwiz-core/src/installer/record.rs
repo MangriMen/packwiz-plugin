@@ -29,7 +29,7 @@ pub struct InstalledFiles {
     /// Of the `pack.toml` that was installed last. Absent before the first installation finished,
     /// and when the user went on past files that failed to download.
     #[serde(rename = "packFileHash")]
-    pack: Option<FileHash>,
+    pack_hash: Option<FileHash>,
     /// The record as it was read.
     #[serde(skip)]
     bytes: Vec<u8>,
@@ -89,13 +89,13 @@ impl InstalledFiles {
 
     /// Whether the files are of this very `pack.toml`.
     pub fn is_of(&self, pack: &PackwizPack) -> bool {
-        self.pack.as_ref().is_some_and(|hash| {
+        self.pack_hash.as_ref().is_some_and(|hash| {
             hash.algorithm == "sha256" && hash.value.eq_ignore_ascii_case(&pack.sha256)
         })
     }
 
     pub fn names_no_pack(&self) -> bool {
-        self.pack.is_none()
+        self.pack_hash.is_none()
     }
 
     /// Whether the installer has written nothing between the two.

@@ -7,6 +7,8 @@ sha256) in the instance, before every launch when the instance's settings ask fo
 
 When the pack moves to another Minecraft version or another mod loader, a launch does not update
 it: the launcher offers the update, and moves the instance to the new game once the mods are in.
+The same goes for an instance whose Minecraft version or mod loader you changed yourself: an update
+takes it back to the game of the pack.
 
 ## Instances of an older plugin
 
@@ -20,7 +22,8 @@ instance is not updated until you move the file:
 
 Without the record the installer would take the update for a new installation, and leave the old
 version of every mod next to the new one. If there is no `packwiz.json` in the folder of the
-instance, the pack was never fully installed: import it again.
+instance, the pack was never fully installed: import it again. Do the same when the plugin says that
+it failed to parse the file.
 
 ## Plugin API
 
